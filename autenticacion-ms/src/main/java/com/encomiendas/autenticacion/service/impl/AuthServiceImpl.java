@@ -1,4 +1,4 @@
-package com.encomiendas.autenticacion.service;
+package com.encomiendas.autenticacion.service.impl;
 
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -8,19 +8,21 @@ import com.encomiendas.autenticacion.dto.AuthDto;
 import com.encomiendas.autenticacion.exception.CredencialesInvalidasException;
 import com.encomiendas.autenticacion.model.Usuario;
 import com.encomiendas.autenticacion.repository.UsuarioRepository;
+import com.encomiendas.autenticacion.service.AuthService;
 
 @Service
-public class AuthService {
+public class AuthServiceImpl implements AuthService {
 
     private final UsuarioRepository usuarioRepository;
     private final PasswordEncoder passwordEncoder;
 
-    public AuthService(UsuarioRepository usuarioRepository, PasswordEncoder passwordEncoder) {
+    public AuthServiceImpl(UsuarioRepository usuarioRepository, PasswordEncoder passwordEncoder) {
         this.usuarioRepository = usuarioRepository;
         this.passwordEncoder = passwordEncoder;
     }
 
-    // Mismo mensaje para usuario inexistente o clave incorrecta, para no revelar cuál falló.
+    // Mismo mensaje para usuario inexistente, inactivo o clave incorrecta, para no revelar cuál falló.
+    @Override
     @Transactional
     public AuthDto.Respuesta login(AuthDto.Login datos) {
         Usuario usuario = usuarioRepository.findByUsername(datos.username())
