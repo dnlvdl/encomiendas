@@ -82,6 +82,23 @@ public class Trabajador {
         this.activo = true;
     }
 
+    // Reemplaza los datos editables (PUT). El estado activo se cambia por su propio endpoint.
+    public void actualizar(String rut, String dv, String primerNombre, String segundoNombre,
+                           String primerApellido, String segundoApellido, String celular,
+                           String correo, Long cargoId, LocalDate fechaIngreso, String licencia) {
+        this.rut = rut;
+        this.dv = dv;
+        this.primerNombre = primerNombre;
+        this.segundoNombre = segundoNombre;
+        this.primerApellido = primerApellido;
+        this.segundoApellido = segundoApellido;
+        this.celular = celular;
+        this.correo = correo;
+        this.cargoId = cargoId;
+        this.fechaIngreso = fechaIngreso;
+        this.licencia = licencia;
+    }
+
     public void setActivo(boolean activo) {
         this.activo = activo;
     }
