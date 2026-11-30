@@ -1,0 +1,125 @@
+# Pipeline CI/CD del sistema ENCOMIENDAS.
+#
+# Etapa 1 · pruebas   : compila, ejecuta las pruebas unitarias y empaqueta cada microservicio (en paralelo).
+# Etapa 2 · imagenes  : construye la imagen Docker de cada componente con caché de capas.
+#
+# Se ejecuta en cada push a main, develop o feature/*, en cada pull request hacia main/develop
+# y a mano desde la pestaña Actions (workflow_dispatch).
+name: CI/CD encomiendas
+
+on:
+  push:
+    branches: [main, develop, "feature/**"]
+    paths-ignore: ["**.md", "postman/**", "**/postman/**"]
+  pull_request:
+    branches: [main, develop]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Si llega un push nuevo a la misma rama, se cancela la ejecución anterior.
+concurrency:
+  group: ci-cd-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+
+  # ---------------------------------------------------------------- Etapa 1
+  pruebas:
+    name: Build y test · ${{ matrix.servicio }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        servicio: [pedidos-ms, logistica-ms, trabajadores-ms, autenticacion-ms]
+    defaults:
+      run:
+        working-directory: ${{ matrix.servicio }}
+    steps:
+      - name: Obtener el código
+        uses: actions/checkout@v4
+
+      - name: Instalar JDK 25 (Temurin) con caché de Maven
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "25"
+          cache: maven
+          cache-dependency-path: ${{ matrix.servicio }}/pom.xml
+
+      - name: Compilar, ejecutar pruebas y empaquetar (mvn verify)
+        run: |
+          chmod +x mvnw
+          ./mvnw -B -ntp verify
+
+      - name: Resumen de pruebas
+        if: always()
+        run: |
+          echo "### ${{ matrix.servicio }}" >> "$GITHUB_STEP_SUMMARY"
+          if ls target/surefire-reports/TEST-*.xml > /dev/null 2>&1; then
+            echo "| Clase de prueba | Pruebas | Fallas | Errores |" >> "$GITHUB_STEP_SUMMARY"
+            echo "|---|---|---|---|" >> "$GITHUB_STEP_SUMMARY"
+            for f in target/surefire-reports/TEST-*.xml; do
+              linea=$(grep -m1 -o '<testsuite[^>]*>' "$f")
+              nombre=$(echo "$linea" | sed -E 's/.*name="([^"]*)".*/\1/' | sed 's/.*\.//')
+              tests=$(echo "$linea"  | sed -E 's/.*tests="([0-9]+)".*/\1/')
+              fallas=$(echo "$linea" | sed -E 's/.*failures="([0-9]+)".*/\1/')
+              errores=$(echo "$linea" | sed -E 's/.*errors="([0-9]+)".*/\1/')
+              echo "| $nombre | $tests | $fallas | $errores |" >> "$GITHUB_STEP_SUMMARY"
+            done
+          else
+            echo "Sin reportes de pruebas." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Guardar reportes de pruebas
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reportes-pruebas-${{ matrix.servicio }}
+          path: ${{ matrix.servicio }}/target/surefire-reports/
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Guardar el .jar generado
+        uses: actions/upload-artifact@v4
+        with:
+          name: jar-${{ matrix.servicio }}
+          path: ${{ matrix.servicio }}/target/*.jar
+          retention-days: 7
+
+  # ---------------------------------------------------------------- Etapa 2
+  imagenes:
+    name: Imagen Docker · ${{ matrix.nombre }}
+    needs: pruebas
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { nombre: pedidos-ms,       contexto: pedidos-ms,       dockerfile: pedidos-ms/Dockerfile }
+          - { nombre: logistica-ms,     contexto: logistica-ms,     dockerfile: logistica-ms/Dockerfile }
+          - { nombre: trabajadores-ms,  contexto: trabajadores-ms,  dockerfile: trabajadores-ms/Dockerfile }
+          - { nombre: autenticacion-ms, contexto: autenticacion-ms, dockerfile: autenticacion-ms/Dockerfile }
+          - { nombre: db-init,          contexto: .,                dockerfile: docker/db-init/Dockerfile }
+    steps:
+      - name: Obtener el código
+        uses: actions/checkout@v4
+
+      - name: Preparar Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Construir la imagen (con caché de capas de GitHub Actions)
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.contexto }}
+          file: ${{ matrix.dockerfile }}
+          push: false
+          tags: encomiendas/${{ matrix.nombre }}:${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: type=gha,scope=${{ matrix.nombre }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.nombre }}
