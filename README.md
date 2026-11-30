@@ -312,12 +312,72 @@ powershell -ExecutionPolicy Bypass -File .\swarm\detener-swarm.ps1 -Todo    # ad
 
 El archivo `.github/workflows/ci-cd.yml` se ejecuta automáticamente en cada push a `main`, `develop` o `feature/*`, en cada pull request hacia `main` o `develop`, y a mano desde la pestaña **Actions** (*Run workflow*).
 
-| Etapa | Job | Qué hace |
-|---|---|---|
-| 1. Pruebas | `pruebas` (4 en paralelo) | Instala JDK 25, ejecuta `mvn verify` (compila, corre las pruebas unitarias y genera el `.jar`), publica un resumen de pruebas y guarda reportes y `.jar` como artefactos |
-| 2. Imágenes | `imagenes` (5 en paralelo) | Construye la imagen Docker de cada microservicio y de `db-init` con caché de capas. Solo corre si todas las pruebas pasaron |
+| Etapa | Job | Ramas | Qué hace |
+|---|---|---|---|
+| 1. Pruebas | `pruebas` (4 en paralelo) | Todas | Instala JDK 25 y ejecuta `mvn verify`: compila, corre las pruebas unitarias y genera el `.jar`. Publica un resumen de pruebas y guarda reportes y `.jar` como artefactos |
+| 2. Infraestructura | `infraestructura` | `main` | Guarda las claves en SSM Parameter Store y crea o actualiza toda la infraestructura de AWS con `sam deploy` (CloudFormation) |
+| 3. Imágenes | `imagenes` (5 en paralelo) | Todas | Construye las imágenes Docker con caché de capas; en `main` además las publica en Amazon ECR con el SHA del commit y `latest` |
+| 4. Despliegue | `despliegue` | `main` | Sube los archivos del stack a S3, ordena al manager (vía Systems Manager, sin SSH) desplegar la versión nueva en Docker Swarm y ejecuta una prueba de humo contra el gateway |
 
-Trazabilidad: cada ejecución queda asociada al commit que la disparó; las imágenes se etiquetan con el SHA del commit; el resumen de cada ejecución muestra las pruebas por clase; y un push nuevo a la misma rama cancela la ejecución anterior.
+Así, `develop` y `feature/*` validan el código sin tocar la nube, y un merge a `main` lo lleva a producción sin intervención manual.
+
+Trazabilidad: cada ejecución queda asociada al commit que la disparó; las imágenes en ECR se etiquetan con el SHA; el resumen de cada ejecución muestra las pruebas por clase, los recursos creados y la versión desplegada; y el entorno `produccion` de GitHub registra cada despliegue.
+
+### Secrets requeridos en GitHub
+
+*Settings → Secrets and variables → Actions → New repository secret*
+
+| Secret | Uso |
+|---|---|
+| `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` | Usuario IAM con el que el pipeline opera en AWS |
+| `MSSQL_SA_PASSWORD` | Clave de SQL Server en el clúster (se guarda como `SecureString` en SSM y llega a los contenedores como Docker secret) |
+| `GATEWAY_SECRET` | Valor compartido entre API Gateway y el gateway del clúster |
+
+## Infraestructura en AWS
+
+Toda la infraestructura está definida como código en `infra/template.yaml` (CloudFormation con la transformación SAM) y la crea el pipeline. No se configura nada a mano en la consola.
+
+| Recurso | Servicio AWS | Detalle |
+|---|---|---|
+| Registro de imágenes | Amazon ECR | 5 repositorios (`encomiendas/<servicio>`), escaneo de vulnerabilidades al publicar, se conservan las 10 últimas versiones |
+| Red | Amazon VPC | VPC `10.20.0.0/16`, subred pública, Internet Gateway |
+| Seguridad | Security Group | Solo el puerto 80 abierto hacia afuera; puertos del Swarm (2377, 7946, 4789) solo entre nodos; sin SSH |
+| Clúster | Amazon EC2 | 1 manager `c7i-flex.large` (4 GB, aloja SQL Server) y 2 workers `t3.small` (2 GB), Amazon Linux 2023, disco cifrado, IMDSv2 |
+| Formación del clúster | SSM Parameter Store | El manager inicia el Swarm y publica su IP y token; los workers los leen y se unen solos |
+| IP fija | Elastic IP | Entrada estable del clúster |
+| Artefactos de despliegue | Amazon S3 | Archivos del stack por versión (se borran a los 30 días) |
+| Claves | SSM Parameter Store | `SecureString` cifrados con KMS |
+| Administración remota | AWS Systems Manager | El pipeline ejecuta el despliegue en el manager sin abrir SSH |
+
+### Primer despliegue
+
+1. Crear los 4 secrets de GitHub (tabla de arriba).
+2. Llevar los cambios a `main`:
+   ```powershell
+   git checkout main
+   git merge --no-ff develop -m "Release: despliegue en AWS"
+   git push origin main
+   git checkout develop
+   ```
+3. En **Actions**, la ejecución de `main` crea la infraestructura (≈ 5 min), publica las imágenes y despliega el stack. El resumen muestra la IP del gateway.
+
+Para ver el clúster desde el PC (con AWS CLI configurado), abrir una sesión en el manager con Systems Manager:
+
+```powershell
+aws ssm start-session --target <ManagerInstanceId>
+sudo docker node ls
+sudo docker stack services encomiendas
+```
+
+### Costos y apagado
+
+Con el clúster encendido el costo aproximado es de US$3 a 3,5 por día (cubierto por los créditos del plan gratuito). Para no gastar entre sesiones:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\infra\apagar-aws.ps1             # apaga los 3 nodos (los datos se conservan)
+powershell -ExecutionPolicy Bypass -File .\infra\apagar-aws.ps1 -Encender   # los vuelve a encender
+powershell -ExecutionPolicy Bypass -File .\infra\destruir-aws.ps1           # elimina toda la infraestructura
+```
 
 ## 5. Probar los endpoints
 
