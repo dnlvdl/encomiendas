@@ -1,10 +1,12 @@
 # Pipeline CI/CD del sistema ENCOMIENDAS.
 #
-# Etapa 1 · pruebas   : compila, ejecuta las pruebas unitarias y empaqueta cada microservicio (en paralelo).
-# Etapa 2 · imagenes  : construye la imagen Docker de cada componente con caché de capas.
+#  Etapa 1 · pruebas         compila, prueba y empaqueta los 4 microservicios (en paralelo)          todas las ramas
+#  Etapa 2 · infraestructura provisiona/actualiza AWS con CloudFormation (SAM) y los parámetros SSM  solo main
+#  Etapa 3 · imagenes        construye las 5 imágenes; en main además las publica en Amazon ECR       todas las ramas
+#  Etapa 4 · despliegue      despliega el stack en Docker Swarm (EC2) vía SSM y lo prueba            solo main
 #
 # Se ejecuta en cada push a main, develop o feature/*, en cada pull request hacia main/develop
-# y a mano desde la pestaña Actions (workflow_dispatch).
+# y a mano desde la pestaña Actions (Run workflow).
 name: CI/CD encomiendas
 
 on:
@@ -18,14 +20,19 @@ on:
 permissions:
   contents: read
 
-# Si llega un push nuevo a la misma rama, se cancela la ejecución anterior.
 concurrency:
   group: ci-cd-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}   # en main nunca se corta un despliegue a medias
+
+env:
+  AWS_REGION: us-east-1
+  STACK: encomiendas
+  # Solo main despliega en la nube (no los pull requests).
+  ES_PRODUCCION: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
 
 jobs:
 
-  # ---------------------------------------------------------------- Etapa 1
+  # ================================================================ Etapa 1
   pruebas:
     name: Build y test · ${{ matrix.servicio }}
     runs-on: ubuntu-latest
@@ -39,10 +46,10 @@ jobs:
         working-directory: ${{ matrix.servicio }}
     steps:
       - name: Obtener el código
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Instalar JDK 25 (Temurin) con caché de Maven
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "25"
@@ -89,10 +96,80 @@ jobs:
           path: ${{ matrix.servicio }}/target/*.jar
           retention-days: 7
 
-  # ---------------------------------------------------------------- Etapa 2
+  # ================================================================ Etapa 2
+  infraestructura:
+    name: Infraestructura AWS (CloudFormation)
+    needs: pruebas
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      registro: ${{ steps.salidas.outputs.registro }}
+      manager: ${{ steps.salidas.outputs.manager }}
+      ip: ${{ steps.salidas.outputs.ip }}
+      bucket: ${{ steps.salidas.outputs.bucket }}
+    steps:
+      - name: Obtener el código
+        uses: actions/checkout@v5
+
+      - name: Credenciales de AWS
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+          mask-aws-account-id: false
+
+      - name: Parámetros seguros en SSM Parameter Store
+        env:
+          MSSQL_SA_PASSWORD: ${{ secrets.MSSQL_SA_PASSWORD }}
+          GATEWAY_SECRET: ${{ secrets.GATEWAY_SECRET }}
+        run: |
+          aws ssm put-parameter --name "/$STACK/mssql-sa-password" --type SecureString --overwrite --value "$MSSQL_SA_PASSWORD" > /dev/null
+          aws ssm put-parameter --name "/$STACK/gateway-secret"    --type SecureString --overwrite --value "$GATEWAY_SECRET" > /dev/null
+          echo "Parámetros /$STACK/mssql-sa-password y /$STACK/gateway-secret actualizados."
+
+      - name: Instalar AWS SAM CLI
+        uses: aws-actions/setup-sam@v2
+        with:
+          use-installer: true
+
+      - name: Construir plantilla (sam build)
+        run: sam build --template-file infra/template.yaml
+
+      - name: Desplegar infraestructura (sam deploy)
+        run: |
+          sam deploy \
+            --stack-name "$STACK" \
+            --region "$AWS_REGION" \
+            --resolve-s3 \
+            --capabilities CAPABILITY_IAM CAPABILITY_AUTO_EXPAND \
+            --no-confirm-changeset \
+            --no-fail-on-empty-changeset \
+            --tags Proyecto=encomiendas Commit=${{ github.sha }}
+
+      - name: Leer salidas del stack
+        id: salidas
+        run: |
+          salidas=$(aws cloudformation describe-stacks --stack-name "$STACK" --query "Stacks[0].Outputs" --output json)
+          valor() { echo "$salidas" | jq -r --arg k "$1" '.[] | select(.OutputKey==$k) | .OutputValue'; }
+          echo "registro=$(valor RegistroBase)"      >> "$GITHUB_OUTPUT"
+          echo "manager=$(valor ManagerInstanceId)"  >> "$GITHUB_OUTPUT"
+          echo "ip=$(valor ManagerIpPublica)"        >> "$GITHUB_OUTPUT"
+          echo "bucket=$(valor BucketArtefactos)"    >> "$GITHUB_OUTPUT"
+          {
+            echo "### Infraestructura"
+            echo "| Recurso | Valor |"
+            echo "|---|---|"
+            echo "$salidas" | jq -r '.[] | "| \(.OutputKey) | `\(.OutputValue)` |"'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # ================================================================ Etapa 3
   imagenes:
     name: Imagen Docker · ${{ matrix.nombre }}
-    needs: pruebas
+    needs: [pruebas, infraestructura]
+    # Corre aunque infraestructura se haya omitido (ramas que no son main), pero no si falló.
+    if: always() && needs.pruebas.result == 'success' && needs.infraestructura.result != 'failure' && needs.infraestructura.result != 'cancelled'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
@@ -106,20 +183,138 @@ jobs:
           - { nombre: db-init,          contexto: .,                dockerfile: docker/db-init/Dockerfile }
     steps:
       - name: Obtener el código
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
+
+      - name: Credenciales de AWS
+        if: env.ES_PRODUCCION == 'true'
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+          mask-aws-account-id: false
+
+      - name: Iniciar sesión en Amazon ECR
+        if: env.ES_PRODUCCION == 'true'
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Definir etiquetas de la imagen
+        id: etiquetas
+        run: |
+          if [ "$ES_PRODUCCION" = "true" ]; then
+            base="${{ needs.infraestructura.outputs.registro }}/${{ matrix.nombre }}"
+            printf 'lista=%s:%s,%s:latest\n' "$base" "${{ github.sha }}" "$base" >> "$GITHUB_OUTPUT"
+          else
+            echo "lista=encomiendas/${{ matrix.nombre }}:${{ github.sha }}" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Preparar Docker Buildx
         uses: docker/setup-buildx-action@v3
 
-      - name: Construir la imagen (con caché de capas de GitHub Actions)
+      - name: Construir (y en main publicar) la imagen
         uses: docker/build-push-action@v6
         with:
           context: ${{ matrix.contexto }}
           file: ${{ matrix.dockerfile }}
-          push: false
-          tags: encomiendas/${{ matrix.nombre }}:${{ github.sha }}
+          push: ${{ env.ES_PRODUCCION == 'true' }}
+          provenance: false
+          tags: ${{ steps.etiquetas.outputs.lista }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
           cache-from: type=gha,scope=${{ matrix.nombre }}
           cache-to: type=gha,mode=max,scope=${{ matrix.nombre }}
+
+  # ================================================================ Etapa 4
+  despliegue:
+    name: Despliegue en Docker Swarm (AWS)
+    needs: [infraestructura, imagenes]
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    environment:
+      name: produccion
+      url: http://${{ needs.infraestructura.outputs.ip }}/api/v1/roles
+    env:
+      MANAGER: ${{ needs.infraestructura.outputs.manager }}
+      IP: ${{ needs.infraestructura.outputs.ip }}
+      BUCKET: ${{ needs.infraestructura.outputs.bucket }}
+      REGISTRO: ${{ needs.infraestructura.outputs.registro }}
+    steps:
+      - name: Obtener el código
+        uses: actions/checkout@v5
+
+      - name: Credenciales de AWS
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+          mask-aws-account-id: false
+
+      - name: Subir archivos de despliegue a S3
+        run: |
+          destino="s3://$BUCKET/despliegues/${{ github.sha }}"
+          aws s3 cp swarm         "$destino/swarm"         --recursive --only-show-errors
+          aws s3 cp infra/scripts "$destino/infra/scripts" --recursive --only-show-errors
+          echo "Archivos en $destino"
+
+      - name: Esperar a que el manager esté disponible en Systems Manager
+        run: |
+          for intento in $(seq 1 60); do
+            estado=$(aws ssm describe-instance-information --filters "Key=InstanceIds,Values=$MANAGER" \
+              --query "InstanceInformationList[0].PingStatus" --output text)
+            if [ "$estado" = "Online" ]; then echo "Manager en línea."; exit 0; fi
+            echo "Esperando agente SSM ($estado)..."; sleep 10
+          done
+          echo "El manager no respondió en SSM" >&2; exit 1
+
+      - name: Desplegar el stack en el clúster
+        run: |
+          jq -n --arg b "$BUCKET" --arg s "${{ github.sha }}" --arg r "$AWS_REGION" --arg reg "$REGISTRO" '{
+            commands: [
+              "set -e",
+              "rm -rf /opt/encomiendas/actual && mkdir -p /opt/encomiendas/actual",
+              "aws s3 cp s3://\($b)/despliegues/\($s)/ /opt/encomiendas/actual/ --recursive --only-show-errors --region \($r)",
+              "bash /opt/encomiendas/actual/infra/scripts/desplegar-stack.sh \($reg) \($s) \($r) 3"
+            ]}' > parametros.json
+          comando=$(aws ssm send-command \
+            --instance-ids "$MANAGER" \
+            --document-name AWS-RunShellScript \
+            --comment "Despliegue ${{ github.sha }}" \
+            --timeout-seconds 1800 \
+            --parameters file://parametros.json \
+            --query Command.CommandId --output text)
+          echo "Comando SSM: $comando"
+          for intento in $(seq 1 180); do
+            sleep 10
+            estado=$(aws ssm get-command-invocation --command-id "$comando" --instance-id "$MANAGER" \
+              --query Status --output text 2> /dev/null || echo Pending)
+            case "$estado" in Pending|InProgress|Delayed) continue ;; *) break ;; esac
+          done
+          aws ssm get-command-invocation --command-id "$comando" --instance-id "$MANAGER" \
+            --query StandardOutputContent --output text
+          aws ssm get-command-invocation --command-id "$comando" --instance-id "$MANAGER" \
+            --query StandardErrorContent --output text >&2
+          echo "Estado final: $estado"
+          [ "$estado" = "Success" ]
+
+      - name: Prueba de humo (el sistema responde a través del gateway)
+        run: |
+          for intento in $(seq 1 60); do
+            if curl -sf "http://$IP/api/v1/roles" -o roles.json; then
+              echo "El gateway responde:"; cat roles.json; echo
+              curl -sf "http://$IP/api/v1/personas" > /dev/null && echo "pedidos-ms OK"
+              curl -sf "http://$IP/api/v1/vehiculos" > /dev/null && echo "logistica-ms OK"
+              curl -sf "http://$IP/api/v1/trabajadores" > /dev/null && echo "trabajadores-ms OK"
+              {
+                echo "### Despliegue"
+                echo "Versión \`${{ github.sha }}\` desplegada en el clúster."
+                echo ""
+                echo "Gateway del clúster: http://$IP"
+              } >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            echo "Esperando a que los servicios queden listos ($intento/60)..."; sleep 10
+          done
+          echo "El sistema no respondió en 10 minutos" >&2; exit 1

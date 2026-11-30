@@ -1,0 +1,399 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  ENCOMIENDAS - Infraestructura en AWS: registro de imágenes (ECR), red, clúster Docker Swarm
+  en EC2 (1 manager + 2 workers), almacenamiento de artefactos de despliegue (S3) y parámetros (SSM).
+  Se despliega desde el pipeline con: sam deploy --template-file infra/template.yaml --stack-name encomiendas
+
+Parameters:
+  Proyecto:
+    Type: String
+    Default: encomiendas
+    AllowedPattern: "[a-z][a-z0-9-]*"
+  ZonaDisponibilidad:
+    Type: AWS::EC2::AvailabilityZone::Name
+    Default: us-east-1a
+  TipoManager:
+    Type: String
+    Default: c7i-flex.large
+    AllowedValues: [c7i-flex.large, m7i-flex.large, t3.small]
+    Description: Manager con SQL Server (necesita al menos 2 GB libres)
+  TipoWorker:
+    Type: String
+    Default: t3.small
+    AllowedValues: [t3.small, t3.micro, c7i-flex.large]
+  ImagenAmi:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64
+    Description: Amazon Linux 2023 (se resuelve siempre a la versión más reciente)
+  CidrAcceso:
+    Type: String
+    Default: 0.0.0.0/0
+    Description: Origen permitido hacia el puerto 80 del clúster
+
+Resources:
+
+  # ---------------------------------------------------------------- Registro de imágenes (ECR)
+  RepoPedidos:
+    Type: AWS::ECR::Repository
+    Properties:
+      RepositoryName: !Sub "${Proyecto}/pedidos-ms"
+      EmptyOnDelete: true
+      ImageScanningConfiguration: { ScanOnPush: true }
+      LifecyclePolicy:
+        LifecyclePolicyText: |
+          {"rules":[{"rulePriority":1,"description":"Conservar las 10 imagenes mas recientes",
+            "selection":{"tagStatus":"any","countType":"imageCountMoreThan","countNumber":10},
+            "action":{"type":"expire"}}]}
+  RepoLogistica:
+    Type: AWS::ECR::Repository
+    Properties:
+      RepositoryName: !Sub "${Proyecto}/logistica-ms"
+      EmptyOnDelete: true
+      ImageScanningConfiguration: { ScanOnPush: true }
+      LifecyclePolicy:
+        LifecyclePolicyText: |
+          {"rules":[{"rulePriority":1,"description":"Conservar las 10 imagenes mas recientes",
+            "selection":{"tagStatus":"any","countType":"imageCountMoreThan","countNumber":10},
+            "action":{"type":"expire"}}]}
+  RepoTrabajadores:
+    Type: AWS::ECR::Repository
+    Properties:
+      RepositoryName: !Sub "${Proyecto}/trabajadores-ms"
+      EmptyOnDelete: true
+      ImageScanningConfiguration: { ScanOnPush: true }
+      LifecyclePolicy:
+        LifecyclePolicyText: |
+          {"rules":[{"rulePriority":1,"description":"Conservar las 10 imagenes mas recientes",
+            "selection":{"tagStatus":"any","countType":"imageCountMoreThan","countNumber":10},
+            "action":{"type":"expire"}}]}
+  RepoAutenticacion:
+    Type: AWS::ECR::Repository
+    Properties:
+      RepositoryName: !Sub "${Proyecto}/autenticacion-ms"
+      EmptyOnDelete: true
+      ImageScanningConfiguration: { ScanOnPush: true }
+      LifecyclePolicy:
+        LifecyclePolicyText: |
+          {"rules":[{"rulePriority":1,"description":"Conservar las 10 imagenes mas recientes",
+            "selection":{"tagStatus":"any","countType":"imageCountMoreThan","countNumber":10},
+            "action":{"type":"expire"}}]}
+  RepoDbInit:
+    Type: AWS::ECR::Repository
+    Properties:
+      RepositoryName: !Sub "${Proyecto}/db-init"
+      EmptyOnDelete: true
+      ImageScanningConfiguration: { ScanOnPush: true }
+      LifecyclePolicy:
+        LifecyclePolicyText: |
+          {"rules":[{"rulePriority":1,"description":"Conservar las 10 imagenes mas recientes",
+            "selection":{"tagStatus":"any","countType":"imageCountMoreThan","countNumber":10},
+            "action":{"type":"expire"}}]}
+
+  # ---------------------------------------------------------------- Almacenamiento de artefactos (S3)
+  # El pipeline sube aquí docker-stack.yml, nginx.conf y el script de despliegue de cada versión.
+  BucketArtefactos:
+    Type: AWS::S3::Bucket
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: { SSEAlgorithm: AES256 }
+      LifecycleConfiguration:
+        Rules:
+          - Id: borrar-despliegues-antiguos
+            Status: Enabled
+            Prefix: despliegues/
+            ExpirationInDays: 30
+
+  # ---------------------------------------------------------------- Red
+  Vpc:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: 10.20.0.0/16
+      EnableDnsSupport: true
+      EnableDnsHostnames: true
+      Tags: [{ Key: Name, Value: !Sub "${Proyecto}-vpc" }]
+  PuertaInternet:
+    Type: AWS::EC2::InternetGateway
+    Properties:
+      Tags: [{ Key: Name, Value: !Sub "${Proyecto}-igw" }]
+  ConexionPuertaInternet:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties:
+      VpcId: !Ref Vpc
+      InternetGatewayId: !Ref PuertaInternet
+  SubredPublica:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: 10.20.1.0/24
+      AvailabilityZone: !Ref ZonaDisponibilidad
+      MapPublicIpOnLaunch: true
+      Tags: [{ Key: Name, Value: !Sub "${Proyecto}-subred-publica" }]
+  TablaRutas:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref Vpc
+      Tags: [{ Key: Name, Value: !Sub "${Proyecto}-rutas" }]
+  RutaInternet:
+    Type: AWS::EC2::Route
+    DependsOn: ConexionPuertaInternet
+    Properties:
+      RouteTableId: !Ref TablaRutas
+      DestinationCidrBlock: 0.0.0.0/0
+      GatewayId: !Ref PuertaInternet
+  AsociacionSubred:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref SubredPublica
+      RouteTableId: !Ref TablaRutas
+
+  # ---------------------------------------------------------------- Seguridad de los nodos
+  # Solo el puerto 80 (gateway) queda abierto hacia afuera. No hay SSH: la administración es por SSM.
+  GrupoSeguridadNodos:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Nodos del cluster Docker Swarm de encomiendas
+      VpcId: !Ref Vpc
+      SecurityGroupIngress:
+        - { IpProtocol: tcp, FromPort: 80, ToPort: 80, CidrIp: !Ref CidrAcceso, Description: Gateway HTTP }
+      Tags: [{ Key: Name, Value: !Sub "${Proyecto}-nodos" }]
+  # Tráfico interno del Swarm entre nodos: 2377/tcp (gestión), 7946/tcp+udp (gossip), 4789/udp (overlay).
+  ReglaSwarmGestion:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId: !Ref GrupoSeguridadNodos
+      SourceSecurityGroupId: !Ref GrupoSeguridadNodos
+      IpProtocol: tcp
+      FromPort: 2377
+      ToPort: 2377
+      Description: Swarm - gestion del cluster
+  ReglaSwarmGossipTcp:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId: !Ref GrupoSeguridadNodos
+      SourceSecurityGroupId: !Ref GrupoSeguridadNodos
+      IpProtocol: tcp
+      FromPort: 7946
+      ToPort: 7946
+      Description: Swarm - comunicacion entre nodos
+  ReglaSwarmGossipUdp:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId: !Ref GrupoSeguridadNodos
+      SourceSecurityGroupId: !Ref GrupoSeguridadNodos
+      IpProtocol: udp
+      FromPort: 7946
+      ToPort: 7946
+      Description: Swarm - comunicacion entre nodos
+  ReglaSwarmOverlay:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId: !Ref GrupoSeguridadNodos
+      SourceSecurityGroupId: !Ref GrupoSeguridadNodos
+      IpProtocol: udp
+      FromPort: 4789
+      ToPort: 4789
+      Description: Swarm - red overlay (VXLAN)
+  ReglaInternaHttp:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId: !Ref GrupoSeguridadNodos
+      SourceSecurityGroupId: !Ref GrupoSeguridadNodos
+      IpProtocol: tcp
+      FromPort: 80
+      ToPort: 80
+      Description: Routing mesh del gateway entre nodos
+
+  # ---------------------------------------------------------------- Permisos de los nodos
+  RolNodos:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: ec2.amazonaws.com }
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore         # administración remota sin SSH
+        - arn:aws:iam::aws:policy/AmazonEC2ContainerRegistryReadOnly   # descargar imágenes de ECR
+      Policies:
+        - PolicyName: !Sub "${Proyecto}-nodos"
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: ParametrosDelProyecto
+                Effect: Allow
+                Action: [ssm:GetParameter, ssm:PutParameter]
+                Resource: !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${Proyecto}/*"
+              - Sid: DescifrarParametrosSeguros
+                Effect: Allow
+                Action: kms:Decrypt
+                Resource: "*"
+                Condition:
+                  StringEquals:
+                    kms:ViaService: !Sub "ssm.${AWS::Region}.amazonaws.com"
+              - Sid: LeerArtefactosDeDespliegue
+                Effect: Allow
+                Action: [s3:GetObject, s3:ListBucket]
+                Resource:
+                  - !GetAtt BucketArtefactos.Arn
+                  - !Sub "${BucketArtefactos.Arn}/*"
+  PerfilNodos:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles: [!Ref RolNodos]
+
+  # ---------------------------------------------------------------- Coordinación del Swarm (SSM)
+  # El manager publica aquí su IP y el token de unión; los workers los leen para unirse solos.
+  ParametroTokenWorker:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: !Sub "/${Proyecto}/swarm/token-worker"
+      Type: String
+      Value: pendiente
+  ParametroIpManager:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: !Sub "/${Proyecto}/swarm/manager-ip"
+      Type: String
+      Value: pendiente
+
+  # ---------------------------------------------------------------- Nodos del clúster
+  PlantillaNodo:
+    Type: AWS::EC2::LaunchTemplate
+    Properties:
+      LaunchTemplateData:
+        ImageId: !Ref ImagenAmi
+        IamInstanceProfile: { Arn: !GetAtt PerfilNodos.Arn }
+        SecurityGroupIds: [!Ref GrupoSeguridadNodos]
+        MetadataOptions:
+          HttpTokens: required            # IMDSv2 obligatorio
+          HttpPutResponseHopLimit: 2      # permite que los contenedores usen el rol del nodo
+        BlockDeviceMappings:
+          - DeviceName: /dev/xvda
+            Ebs: { VolumeSize: 20, VolumeType: gp3, Encrypted: true, DeleteOnTermination: true }
+
+  NodoManager:
+    Type: AWS::EC2::Instance
+    DependsOn: [ParametroTokenWorker, ParametroIpManager, RutaInternet]
+    Properties:
+      InstanceType: !Ref TipoManager
+      SubnetId: !Ref SubredPublica
+      LaunchTemplate:
+        LaunchTemplateId: !Ref PlantillaNodo
+        Version: !GetAtt PlantillaNodo.LatestVersionNumber
+      Tags:
+        - { Key: Name, Value: !Sub "${Proyecto}-manager" }
+        - { Key: RolSwarm, Value: manager }
+      UserData:
+        Fn::Base64: !Sub |
+          #!/bin/bash
+          # Nodo manager: instala Docker, inicia el Swarm y publica IP y token para los workers.
+          set -euxo pipefail
+          dnf install -y docker
+          systemctl enable --now docker
+          usermod -aG docker ec2-user
+          TOKEN_IMDS=$(curl -sX PUT http://169.254.169.254/latest/api/token -H "X-aws-ec2-metadata-token-ttl-seconds: 300")
+          IP_PRIVADA=$(curl -s -H "X-aws-ec2-metadata-token: $TOKEN_IMDS" http://169.254.169.254/latest/meta-data/local-ipv4)
+          if [ "$(docker info --format '{{.Swarm.LocalNodeState}}')" != "active" ]; then
+            docker swarm init --advertise-addr "$IP_PRIVADA"
+          fi
+          docker node update --label-add encomiendas.db=true "$(docker info --format '{{.Swarm.NodeID}}')"
+          aws ssm put-parameter --region ${AWS::Region} --name /${Proyecto}/swarm/manager-ip --type String --overwrite --value "$IP_PRIVADA"
+          aws ssm put-parameter --region ${AWS::Region} --name /${Proyecto}/swarm/token-worker --type String --overwrite --value "$(docker swarm join-token -q worker)"
+
+  NodoWorker1:
+    Type: AWS::EC2::Instance
+    DependsOn: [NodoManager]
+    Properties:
+      InstanceType: !Ref TipoWorker
+      SubnetId: !Ref SubredPublica
+      LaunchTemplate:
+        LaunchTemplateId: !Ref PlantillaNodo
+        Version: !GetAtt PlantillaNodo.LatestVersionNumber
+      Tags:
+        - { Key: Name, Value: !Sub "${Proyecto}-worker-1" }
+        - { Key: RolSwarm, Value: worker }
+      UserData:
+        Fn::Base64: !Sub |
+          #!/bin/bash
+          # Nodo worker: instala Docker, espera a que el manager publique su token y se une al Swarm.
+          set -euxo pipefail
+          dnf install -y docker
+          systemctl enable --now docker
+          usermod -aG docker ec2-user
+          TOKEN_SWARM=pendiente
+          IP_MANAGER=pendiente
+          for intento in $(seq 1 90); do
+            TOKEN_SWARM=$(aws ssm get-parameter --region ${AWS::Region} --name /${Proyecto}/swarm/token-worker --query Parameter.Value --output text || echo pendiente)
+            IP_MANAGER=$(aws ssm get-parameter --region ${AWS::Region} --name /${Proyecto}/swarm/manager-ip --query Parameter.Value --output text || echo pendiente)
+            if [ "$TOKEN_SWARM" != "pendiente" ] && [ "$IP_MANAGER" != "pendiente" ]; then break; fi
+            sleep 10
+          done
+          if [ "$(docker info --format '{{.Swarm.LocalNodeState}}')" != "active" ]; then
+            docker swarm join --token "$TOKEN_SWARM" "$IP_MANAGER:2377"
+          fi
+
+  NodoWorker2:
+    Type: AWS::EC2::Instance
+    DependsOn: [NodoManager]
+    Properties:
+      InstanceType: !Ref TipoWorker
+      SubnetId: !Ref SubredPublica
+      LaunchTemplate:
+        LaunchTemplateId: !Ref PlantillaNodo
+        Version: !GetAtt PlantillaNodo.LatestVersionNumber
+      Tags:
+        - { Key: Name, Value: !Sub "${Proyecto}-worker-2" }
+        - { Key: RolSwarm, Value: worker }
+      UserData:
+        Fn::Base64: !Sub |
+          #!/bin/bash
+          # Nodo worker: instala Docker, espera a que el manager publique su token y se une al Swarm.
+          set -euxo pipefail
+          dnf install -y docker
+          systemctl enable --now docker
+          usermod -aG docker ec2-user
+          TOKEN_SWARM=pendiente
+          IP_MANAGER=pendiente
+          for intento in $(seq 1 90); do
+            TOKEN_SWARM=$(aws ssm get-parameter --region ${AWS::Region} --name /${Proyecto}/swarm/token-worker --query Parameter.Value --output text || echo pendiente)
+            IP_MANAGER=$(aws ssm get-parameter --region ${AWS::Region} --name /${Proyecto}/swarm/manager-ip --query Parameter.Value --output text || echo pendiente)
+            if [ "$TOKEN_SWARM" != "pendiente" ] && [ "$IP_MANAGER" != "pendiente" ]; then break; fi
+            sleep 10
+          done
+          if [ "$(docker info --format '{{.Swarm.LocalNodeState}}')" != "active" ]; then
+            docker swarm join --token "$TOKEN_SWARM" "$IP_MANAGER:2377"
+          fi
+
+  # IP pública fija del manager: punto de entrada estable para el API Gateway.
+  IpManager:
+    Type: AWS::EC2::EIP
+    Properties:
+      Domain: vpc
+      InstanceId: !Ref NodoManager
+      Tags: [{ Key: Name, Value: !Sub "${Proyecto}-manager" }]
+
+Outputs:
+  RegistroBase:
+    Description: Prefijo de las imágenes en ECR (variable REGISTRY del stack)
+    Value: !Sub "${AWS::AccountId}.dkr.ecr.${AWS::Region}.amazonaws.com/${Proyecto}"
+  ManagerInstanceId:
+    Description: Instancia del nodo manager (destino de los comandos SSM de despliegue)
+    Value: !Ref NodoManager
+  ManagerIpPublica:
+    Description: IP pública del manager (gateway del clúster en el puerto 80)
+    Value: !Ref IpManager
+  BucketArtefactos:
+    Description: Bucket S3 con los archivos de despliegue
+    Value: !Ref BucketArtefactos
+  NodosIds:
+    Description: Instancias del clúster (manager, worker 1, worker 2)
+    Value: !Join [",", [!Ref NodoManager, !Ref NodoWorker1, !Ref NodoWorker2]]
