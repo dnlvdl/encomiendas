@@ -7,8 +7,9 @@ SQLCMD=/opt/mssql-tools18/bin/sqlcmd
 HOST="${DB_HOST:-sqlserver}"
 
 conectar() {
-    # -C confía en el certificado autofirmado del contenedor; -b corta ante el primer error SQL.
-    "$SQLCMD" -S "$HOST" -U sa -P "$MSSQL_SA_PASSWORD" -C -b "$@"
+    # -C confía en el certificado autofirmado del contenedor; -b corta ante el primer error SQL;
+    # -I activa QUOTED_IDENTIFIER (como SSMS), necesario para el índice filtrado de LogisticaDB.
+    "$SQLCMD" -S "$HOST" -U sa -P "$MSSQL_SA_PASSWORD" -C -b -I "$@"
 }
 
 echo "Esperando a SQL Server en $HOST ..."
