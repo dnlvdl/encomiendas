@@ -2,7 +2,8 @@ AWSTemplateFormatVersion: "2010-09-09"
 Transform: AWS::Serverless-2016-10-31
 Description: >
   ENCOMIENDAS - Infraestructura en AWS: registro de imágenes (ECR), red, clúster Docker Swarm
-  en EC2 (1 manager + 2 workers), almacenamiento de artefactos de despliegue (S3) y parámetros (SSM).
+  en EC2 (1 manager + 2 workers), almacenamiento (S3), parámetros (SSM), cola de eventos (SQS),
+  funciones serverless (Lambda), tabla de notificaciones (DynamoDB) y API Gateway.
   Se despliega desde el pipeline con: sam deploy --template-file infra/template.yaml --stack-name encomiendas
 
 Parameters:
@@ -30,6 +31,21 @@ Parameters:
     Type: String
     Default: 0.0.0.0/0
     Description: Origen permitido hacia el puerto 80 del clúster
+  GatewaySecret:
+    Type: String
+    NoEcho: true
+    Default: ""
+    Description: Valor de la cabecera X-Gateway-Secret que API Gateway agrega y el gateway del clúster exige
+
+Globals:
+  Function:
+    Runtime: python3.12
+    Architectures: [arm64]
+    MemorySize: 128
+    Timeout: 30
+    Environment:
+      Variables:
+        TABLA_NOTIFICACIONES: !Ref TablaNotificaciones
 
 Resources:
 
@@ -239,6 +255,10 @@ Resources:
                 Condition:
                   StringEquals:
                     kms:ViaService: !Sub "ssm.${AWS::Region}.amazonaws.com"
+              - Sid: PublicarEventosEnLaCola
+                Effect: Allow
+                Action: [sqs:SendMessage, sqs:GetQueueAttributes]
+                Resource: !GetAtt ColaEventos.Arn
               - Sid: LeerArtefactosDeDespliegue
                 Effect: Allow
                 Action: [s3:GetObject, s3:ListBucket]
@@ -381,6 +401,234 @@ Resources:
       InstanceId: !Ref NodoManager
       Tags: [{ Key: Name, Value: !Sub "${Proyecto}-manager" }]
 
+  # ---------------------------------------------------------------- Cola de eventos (SQS)
+  # pedidos-ms (productor) publica aquí cada creación o cambio de estado de un pedido;
+  # la función notificador (consumidor) los procesa.
+  ColaEventosFallidos:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub "${Proyecto}-eventos-pedido-dlq"
+      MessageRetentionPeriod: 1209600          # 14 días para revisar los mensajes que fallaron
+      SqsManagedSseEnabled: true
+  ColaEventos:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub "${Proyecto}-eventos-pedido"
+      VisibilityTimeout: 180                   # 6 veces el timeout de la Lambda (recomendación de AWS)
+      MessageRetentionPeriod: 345600           # 4 días
+      ReceiveMessageWaitTimeSeconds: 20        # long polling
+      SqsManagedSseEnabled: true
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt ColaEventosFallidos.Arn
+        maxReceiveCount: 3                     # después de 3 intentos fallidos pasa a la DLQ
+  ParametroUrlCola:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: !Sub "/${Proyecto}/sqs-url"
+      Type: String
+      Value: !Ref ColaEventos
+      Description: URL de la cola que usa pedidos-ms (la lee el script de despliegue)
+
+  # ---------------------------------------------------------------- Notificaciones (DynamoDB)
+  TablaNotificaciones:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub "${Proyecto}-notificaciones"
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - { AttributeName: codigoSeguimiento, AttributeType: S }
+        - { AttributeName: fechaEvento, AttributeType: S }
+      KeySchema:
+        - { AttributeName: codigoSeguimiento, KeyType: HASH }
+        - { AttributeName: fechaEvento, KeyType: RANGE }
+      SSESpecification: { SSEEnabled: true }
+
+  # ---------------------------------------------------------------- Funciones serverless (Lambda)
+  FuncionNotificador:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub "${Proyecto}-notificador"
+      Description: Consume los eventos de pedidos desde SQS y guarda la notificación al cliente
+      CodeUri: ../serverless/notificador/
+      Handler: app.handler
+      Policies:
+        - DynamoDBWritePolicy: { TableName: !Ref TablaNotificaciones }
+      Events:
+        EventosDePedidos:
+          Type: SQS
+          Properties:
+            Queue: !GetAtt ColaEventos.Arn
+            BatchSize: 10
+            MaximumBatchingWindowInSeconds: 5
+            FunctionResponseTypes: [ReportBatchItemFailures]
+  RegistrosNotificador:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${Proyecto}-notificador"
+      RetentionInDays: 14
+
+  FuncionConsulta:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub "${Proyecto}-consulta-notificaciones"
+      Description: GET /notificaciones/{codigo} - historial de notificaciones de una encomienda
+      CodeUri: ../serverless/consulta/
+      Handler: app.handler
+      Policies:
+        - DynamoDBReadPolicy: { TableName: !Ref TablaNotificaciones }
+  RegistrosConsulta:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${Proyecto}-consulta-notificaciones"
+      RetentionInDays: 14
+
+  # ---------------------------------------------------------------- API Gateway (REST)
+  # Entrada pública única del sistema:
+  #   /api/{proxy+}               -> clúster Docker Swarm (gateway nginx), con la cabecera secreta
+  #   /notificaciones/{codigo}    -> función Lambda de consulta
+  # Todos los métodos exigen API key (x-api-key) y tienen límite de peticiones por plan de uso.
+  ApiEncomiendas:
+    Type: AWS::ApiGateway::RestApi
+    Properties:
+      Name: !Sub "${Proyecto}-api"
+      Description: API pública del sistema de encomiendas
+      EndpointConfiguration: { Types: [REGIONAL] }
+
+  RecursoApi:
+    Type: AWS::ApiGateway::Resource
+    Properties:
+      RestApiId: !Ref ApiEncomiendas
+      ParentId: !GetAtt ApiEncomiendas.RootResourceId
+      PathPart: api
+  RecursoProxy:
+    Type: AWS::ApiGateway::Resource
+    Properties:
+      RestApiId: !Ref ApiEncomiendas
+      ParentId: !Ref RecursoApi
+      PathPart: "{proxy+}"
+  MetodoProxy:
+    Type: AWS::ApiGateway::Method
+    Properties:
+      RestApiId: !Ref ApiEncomiendas
+      ResourceId: !Ref RecursoProxy
+      HttpMethod: ANY
+      AuthorizationType: NONE
+      ApiKeyRequired: true
+      RequestParameters:
+        method.request.path.proxy: true
+      Integration:
+        Type: HTTP_PROXY
+        IntegrationHttpMethod: ANY
+        Uri: !Sub "http://${IpManager}/api/{proxy}"
+        TimeoutInMillis: 29000
+        RequestParameters:
+          integration.request.path.proxy: method.request.path.proxy
+          integration.request.header.X-Gateway-Secret: !Sub "'${GatewaySecret}'"
+
+  RecursoNotificaciones:
+    Type: AWS::ApiGateway::Resource
+    Properties:
+      RestApiId: !Ref ApiEncomiendas
+      ParentId: !GetAtt ApiEncomiendas.RootResourceId
+      PathPart: notificaciones
+  RecursoCodigo:
+    Type: AWS::ApiGateway::Resource
+    Properties:
+      RestApiId: !Ref ApiEncomiendas
+      ParentId: !Ref RecursoNotificaciones
+      PathPart: "{codigo}"
+  MetodoNotificaciones:
+    Type: AWS::ApiGateway::Method
+    Properties:
+      RestApiId: !Ref ApiEncomiendas
+      ResourceId: !Ref RecursoCodigo
+      HttpMethod: GET
+      AuthorizationType: NONE
+      ApiKeyRequired: true
+      RequestParameters:
+        method.request.path.codigo: true
+      Integration:
+        Type: AWS_PROXY
+        IntegrationHttpMethod: POST
+        Uri: !Sub "arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${FuncionConsulta.Arn}/invocations"
+  PermisoApiConsulta:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref FuncionConsulta
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${ApiEncomiendas}/*/GET/notificaciones/*"
+
+  # Respuestas de error de API Gateway con el mismo formato JSON que los microservicios.
+  RespuestaSinClave:
+    Type: AWS::ApiGateway::GatewayResponse
+    Properties:
+      RestApiId: !Ref ApiEncomiendas
+      ResponseType: API_CONFIGURATION_ERROR
+      StatusCode: "500"
+      ResponseTemplates:
+        application/json: '{"status":500,"error":"Internal Server Error","mensaje":"Error de configuracion del API Gateway"}'
+  RespuestaClaveInvalida:
+    Type: AWS::ApiGateway::GatewayResponse
+    Properties:
+      RestApiId: !Ref ApiEncomiendas
+      ResponseType: INVALID_API_KEY
+      StatusCode: "403"
+      ResponseTemplates:
+        application/json: '{"status":403,"error":"Forbidden","mensaje":"Falta la cabecera x-api-key o no es valida"}'
+  RespuestaLimite:
+    Type: AWS::ApiGateway::GatewayResponse
+    Properties:
+      RestApiId: !Ref ApiEncomiendas
+      ResponseType: THROTTLED
+      StatusCode: "429"
+      ResponseTemplates:
+        application/json: '{"status":429,"error":"Too Many Requests","mensaje":"Se supero el limite de peticiones del plan"}'
+
+  DespliegueApi:
+    Type: AWS::ApiGateway::Deployment
+    DependsOn: [MetodoProxy, MetodoNotificaciones]
+    Properties:
+      RestApiId: !Ref ApiEncomiendas
+      Description: Despliegue inicial (el pipeline publica una versión nueva en cada ejecución)
+  EtapaProd:
+    Type: AWS::ApiGateway::Stage
+    Properties:
+      RestApiId: !Ref ApiEncomiendas
+      DeploymentId: !Ref DespliegueApi
+      StageName: prod
+      MethodSettings:
+        - ResourcePath: "/*"
+          HttpMethod: "*"
+          MetricsEnabled: true
+          ThrottlingRateLimit: 20
+          ThrottlingBurstLimit: 40
+
+  ClaveApi:
+    Type: AWS::ApiGateway::ApiKey
+    DependsOn: EtapaProd
+    Properties:
+      Name: !Sub "${Proyecto}-clave-clientes"
+      Description: Clave para consumir la API (cabecera x-api-key)
+      Enabled: true
+  PlanUso:
+    Type: AWS::ApiGateway::UsagePlan
+    DependsOn: EtapaProd
+    Properties:
+      UsagePlanName: !Sub "${Proyecto}-plan-basico"
+      Description: 10 peticiones por segundo (ráfagas de 20) y 10.000 al día
+      ApiStages:
+        - ApiId: !Ref ApiEncomiendas
+          Stage: prod
+      Throttle: { RateLimit: 10, BurstLimit: 20 }
+      Quota: { Limit: 10000, Period: DAY }
+  ClaveEnPlan:
+    Type: AWS::ApiGateway::UsagePlanKey
+    Properties:
+      KeyId: !Ref ClaveApi
+      KeyType: API_KEY
+      UsagePlanId: !Ref PlanUso
+
 Outputs:
   RegistroBase:
     Description: Prefijo de las imágenes en ECR (variable REGISTRY del stack)
@@ -397,3 +645,21 @@ Outputs:
   NodosIds:
     Description: Instancias del clúster (manager, worker 1, worker 2)
     Value: !Join [",", [!Ref NodoManager, !Ref NodoWorker1, !Ref NodoWorker2]]
+  ColaEventosUrl:
+    Description: Cola SQS de eventos de pedidos
+    Value: !Ref ColaEventos
+  ColaFallidosUrl:
+    Description: Cola de mensajes que fallaron 3 veces (DLQ)
+    Value: !Ref ColaEventosFallidos
+  TablaNotificaciones:
+    Description: Tabla DynamoDB con las notificaciones generadas
+    Value: !Ref TablaNotificaciones
+  ApiId:
+    Description: Id del API Gateway
+    Value: !Ref ApiEncomiendas
+  ApiUrl:
+    Description: URL pública del sistema (API Gateway)
+    Value: !Sub "https://${ApiEncomiendas}.execute-api.${AWS::Region}.amazonaws.com/prod"
+  ClaveApiId:
+    Description: Id de la API key (ver el valor con aws apigateway get-api-key --include-value)
+    Value: !Ref ClaveApi

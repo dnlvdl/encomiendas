@@ -48,6 +48,11 @@ export TAG
 GATEWAY_SECRET=$(aws ssm get-parameter --region "$REGION" --name "/$PROYECTO/gateway-secret" --with-decryption \
     --query Parameter.Value --output text 2> /dev/null || true)
 export GATEWAY_SECRET
+SQS_URL=$(aws ssm get-parameter --region "$REGION" --name "/$PROYECTO/sqs-url" \
+    --query Parameter.Value --output text 2> /dev/null || true)
+export SQS_URL
+export AWS_REGION=$REGION
+echo "   cola de eventos: ${SQS_URL:-<sin cola>}"
 docker stack deploy --with-registry-auth --prune -c "$DIRECTORIO/swarm/docker-stack.yml" "$PROYECTO"
 
 echo "== 6. Estado inicial de los servicios"
