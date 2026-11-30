@@ -163,6 +163,149 @@ docker compose down                   # detener (los datos se conservan en el vo
 docker compose down -v                # detener y borrar los datos
 ```
 
+## Despliegue con Docker Swarm
+
+El archivo `swarm/docker-stack.yml` despliega el sistema completo como un stack de Docker Swarm. A diferencia de `docker-compose.yml`, aquí cada microservicio corre con varias réplicas, todo entra por un único gateway, la clave viaja como *secret*, y los servicios se actualizan sin cortar el servicio.
+
+### Arquitectura del stack
+
+```
+                 Cliente (Postman / API Gateway de AWS)
+                                  │  :80
+                     ┌────────────▼────────────┐
+                     │   gateway (nginx) x2    │  routing mesh: responde en cualquier nodo
+                     └─┬────────┬────────┬────┬┘
+            /pedidos   │        │        │    │  /usuarios /roles /auth
+            /personas  │        │        │    │
+         ┌─────────────▼┐ ┌─────▼──────┐ ┌▼───────────┐ ┌▼──────────────┐
+         │ pedidos-ms x2│ │logistica x2│ │trabajad. x1│ │autenticac. x1 │
+         └──────┬───────┘ └─────┬──────┘ └─────┬──────┘ └──────┬────────┘
+                └───────────────┴──────┬───────┴───────────────┘
+                              red overlay "backend"
+                              ┌────────▼─────────┐
+                              │ sqlserver x1     │  nodo con etiqueta encomiendas.db=true
+                              │ (volumen datos)  │
+                              └──────────────────┘
+```
+
+| Servicio | Réplicas | Puerto publicado | Imagen |
+|---|---|---|---|
+| `gateway` | 2 | 80 (único puerto expuesto) | `nginxinc/nginx-unprivileged:stable-alpine` |
+| `pedidos-ms` | 2 | — | `encomiendas/pedidos-ms` |
+| `logistica-ms` | 2 | — | `encomiendas/logistica-ms` |
+| `trabajadores-ms` | 1 | — | `encomiendas/trabajadores-ms` |
+| `autenticacion-ms` | 1 | — | `encomiendas/autenticacion-ms` |
+| `sqlserver` | 1 | — | `mcr.microsoft.com/mssql/server:2022-latest` |
+| `db-init` | 1 (termina) | — | `encomiendas/db-init` |
+
+### Decisiones técnicas del clúster
+
+| Decisión | Motivo | Requisito que atiende |
+|---|---|---|
+| Varias réplicas por microservicio y `spread: node.id` | Si una réplica o un nodo cae, las demás siguen atendiendo; las réplicas se reparten entre nodos | Disponibilidad, escalabilidad |
+| Gateway nginx como única entrada | Los microservicios y la base no publican puertos; `/actuator` no queda expuesto; límite de 20 peticiones/s por IP (responde 429) | Seguridad, mantenibilidad |
+| Routing mesh (`mode: ingress`) | El puerto 80 responde en cualquier nodo del clúster, aunque el gateway corra en otro | Disponibilidad |
+| IP virtual de cada servicio | El gateway llama a `pedidos-ms:8080` y Swarm reparte entre las réplicas; agregar réplicas no requiere cambiar configuración | Escalabilidad |
+| `update_config` con `order: start-first` y `failure_action: rollback` | Las actualizaciones levantan la réplica nueva antes de bajar la antigua; si la nueva no queda sana, Swarm vuelve atrás solo | Disponibilidad, mantenibilidad |
+| `restart_policy: any` | Si un microservicio arranca antes que la base y falla, Swarm lo reintenta hasta que conecta | Disponibilidad |
+| Healthcheck en cada imagen | Swarm solo envía tráfico a réplicas sanas y reemplaza las que fallan | Disponibilidad |
+| Límites de CPU y memoria | Una réplica con problemas no consume los recursos de todo el nodo; la JVM usa el 75 % del límite | Estabilidad |
+| SQL Server con 1 réplica y restricción `node.labels.encomiendas.db == true` | El volumen de datos vive en un disco local; fijar el nodo evita que la base se mueva y pierda sus datos | Consistencia de datos |
+| Docker secret `mssql_sa_password` | La clave no aparece en variables de entorno ni en `docker inspect`; Spring la lee desde `/run/secrets/DB_PASSWORD` | Seguridad |
+| Red `overlay` | Comunica contenedores de distintos nodos como si estuvieran en la misma red | Escalabilidad horizontal |
+
+### Desplegar en este equipo (un nodo manager)
+
+```powershell
+docker compose down                 # liberar recursos si estaba corriendo el entorno de compose
+copy .env.example .env              # si no existe
+powershell -ExecutionPolicy Bypass -File .\swarm\iniciar-swarm.ps1
+```
+
+El script inicializa el Swarm, etiqueta el nodo para la base, crea el secret a partir de `.env`, construye las imágenes y despliega el stack. Para revisar el estado:
+
+```powershell
+docker stack services encomiendas            # réplicas listas por servicio (ej. 2/2)
+docker stack ps encomiendas                  # cada tarea, en qué nodo corre y su estado
+docker service logs encomiendas_pedidos-ms   # logs de todas las réplicas de un servicio
+```
+
+Todo se consume por el gateway en `http://localhost`. En Postman, importar el entorno `postman/encomiendas-gateway-local.postman_environment.json` y seleccionarlo: las cuatro colecciones pasan a usar el gateway sin cambios.
+
+### Escalar servicios
+
+```powershell
+# Escalar hacia arriba (más carga)
+docker service scale encomiendas_pedidos-ms=4
+
+# Ver cómo el gateway reparte las peticiones entre las réplicas (cabecera X-Instancia)
+powershell -ExecutionPolicy Bypass -File .\swarm\probar-balanceo.ps1
+
+# Escalar hacia abajo
+docker service scale encomiendas_pedidos-ms=1
+
+# Escalar varios servicios a la vez
+docker service scale encomiendas_logistica-ms=3 encomiendas_trabajadores-ms=2
+```
+
+Cada respuesta de los microservicios trae la cabecera `X-Instancia` con el ID del contenedor que la atendió, lo que permite comprobar el balanceo.
+
+### Agregar nodos al clúster
+
+Un clúster Swarm tiene nodos **manager** (administran el clúster y guardan su estado) y **worker** (solo ejecutan contenedores). En producción se usan 1, 3 o 5 managers (número impar, para que siempre haya mayoría) y los workers que haga falta.
+
+**Puertos que deben estar abiertos entre los nodos:**
+
+| Puerto | Protocolo | Uso |
+|---|---|---|
+| 2377 | TCP | Administración del clúster (solo hacia los managers) |
+| 7946 | TCP y UDP | Comunicación entre nodos |
+| 4789 | UDP | Tráfico de la red overlay |
+
+**1. En el manager, obtener el comando de unión:**
+
+```bash
+docker swarm join-token worker     # para agregar un worker
+docker swarm join-token manager    # para agregar otro manager
+```
+
+Cada comando imprime una línea como esta:
+
+```bash
+docker swarm join --token SWMTKN-1-xxxxxxxx <IP-del-manager>:2377
+```
+
+**2. En el nodo nuevo (con Docker instalado), ejecutar esa línea.** El nodo aparece en el clúster:
+
+```bash
+docker node ls          # en el manager: lista nodos, rol (Leader / Reachable) y estado
+```
+
+**3. Las réplicas se reparten solas.** Swarm coloca las nuevas tareas en el nodo; para redistribuir las existentes:
+
+```bash
+docker service update --force encomiendas_pedidos-ms
+```
+
+**Otras operaciones de nodos:**
+
+```bash
+docker node promote <nodo>                         # worker → manager
+docker node demote <nodo>                          # manager → worker
+docker node update --availability drain <nodo>     # vaciar un nodo para mantención (sus tareas se mueven)
+docker node update --availability active <nodo>    # devolverlo al clúster
+docker node update --label-add encomiendas.db=true <nodo>   # elegir el nodo de la base
+```
+
+Para que los nodos workers puedan descargar las imágenes, estas deben estar en un registro (en AWS, Amazon ECR). El pipeline CI/CD las publica ahí y despliega con `REGISTRY` y `TAG` apuntando al registro.
+
+### Detener
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\swarm\detener-swarm.ps1          # quita el stack
+powershell -ExecutionPolicy Bypass -File .\swarm\detener-swarm.ps1 -Todo    # además borra datos, secret y sale del Swarm
+```
+
 ## 5. Probar los endpoints
 
 Importar en Postman las colecciones de cada microservicio:
@@ -214,6 +357,7 @@ com.encomiendas.<servicio>
 ├── service         Interfaces con los casos de uso.
 │   └── impl        Implementaciones (@Service, @Transactional). Aquí viven las reglas de negocio.
 ├── repository      Interfaces Spring Data JPA.
+├── config          InstanciaFilter: cabecera X-Instancia con el contenedor que respondió.
 ├── model           Entidades JPA. Nunca salen del service.
 └── exception       Excepciones propias y ManejadorGlobalExcepciones (@RestControllerAdvice).
 ```
