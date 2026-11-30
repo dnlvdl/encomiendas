@@ -1,0 +1,174 @@
+# Stack de Docker Swarm del sistema ENCOMIENDAS.
+# Despliegue:   docker stack deploy -c swarm/docker-stack.yml encomiendas
+# (lo hace swarm/iniciar-swarm.ps1 en local, y el pipeline CI/CD en AWS)
+#
+# Variables opcionales (se leen del entorno al desplegar):
+#   REGISTRY      prefijo de las imágenes (local: encomiendas | AWS: <cuenta>.dkr.ecr.<region>.amazonaws.com/encomiendas)
+#   TAG           versión de las imágenes (por defecto latest; el pipeline usa el SHA del commit)
+#   GATEWAY_PORT  puerto publicado del gateway (por defecto 80)
+version: "3.8"
+
+# ---------- Configuración común de los microservicios ----------
+x-microservicio: &microservicio
+  networks: [backend]
+  secrets:
+    - source: mssql_sa_password
+      target: DB_PASSWORD          # Spring Boot lo lee desde /run/secrets/DB_PASSWORD
+  deploy: &deploy-microservicio
+    replicas: 2
+    placement:
+      preferences:
+        - spread: node.id          # reparte las réplicas entre los nodos disponibles
+    resources:
+      limits:
+        cpus: "0.75"
+        memory: 512M
+      reservations:
+        memory: 256M
+    restart_policy:
+      condition: any               # si arranca antes que la base, se reintenta
+      delay: 10s
+      window: 60s
+    update_config:                 # rolling update: una réplica a la vez, sin cortar el servicio
+      parallelism: 1
+      delay: 10s
+      order: start-first
+      failure_action: rollback
+      monitor: 60s
+    rollback_config:
+      parallelism: 1
+      order: stop-first
+
+x-entorno-comun: &entorno-comun
+  DB_USER: sa
+  SHOW_SQL: "false"
+
+services:
+
+  # ---------- Base de datos ----------
+  sqlserver:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    # La imagen de SQL Server no lee la clave desde archivo: se exporta desde el secret al arrancar.
+    entrypoint: ["/bin/bash", "-c", "export MSSQL_SA_PASSWORD=\"$$(cat /run/secrets/mssql_sa_password)\" && exec /opt/mssql/bin/sqlservr"]
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: Developer
+    secrets: [mssql_sa_password]
+    volumes:
+      - sqlserver-data:/var/opt/mssql
+    networks: [backend]
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P \"$$(cat /run/secrets/mssql_sa_password)\" -C -b -Q 'SELECT 1' -o /dev/null"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 40s
+    deploy:
+      replicas: 1                  # una sola instancia: el volumen de datos vive en un nodo
+      placement:
+        constraints:
+          - node.labels.encomiendas.db == true
+      resources:
+        limits:
+          memory: 2G
+        reservations:
+          memory: 1500M
+      restart_policy:
+        condition: any
+        delay: 10s
+
+  # ---------- Inicialización de bases (corre una vez y termina) ----------
+  db-init:
+    image: ${REGISTRY:-encomiendas}/db-init:${TAG:-latest}
+    environment:
+      DB_HOST: sqlserver
+      MSSQL_SA_PASSWORD_FILE: /run/secrets/mssql_sa_password
+    secrets: [mssql_sa_password]
+    networks: [backend]
+    deploy:
+      replicas: 1
+      restart_policy:
+        condition: on-failure      # al terminar bien (exit 0) no se vuelve a ejecutar
+        delay: 15s
+        max_attempts: 10
+
+  # ---------- Microservicios ----------
+  pedidos-ms:
+    <<: *microservicio
+    image: ${REGISTRY:-encomiendas}/pedidos-ms:${TAG:-latest}
+    environment:
+      <<: *entorno-comun
+      DB_URL: jdbc:sqlserver://sqlserver:1433;databaseName=PedidosDB;encrypt=true;trustServerCertificate=true
+
+  logistica-ms:
+    <<: *microservicio
+    image: ${REGISTRY:-encomiendas}/logistica-ms:${TAG:-latest}
+    environment:
+      <<: *entorno-comun
+      DB_URL: jdbc:sqlserver://sqlserver:1433;databaseName=LogisticaDB;encrypt=true;trustServerCertificate=true
+
+  trabajadores-ms:
+    <<: *microservicio
+    image: ${REGISTRY:-encomiendas}/trabajadores-ms:${TAG:-latest}
+    environment:
+      <<: *entorno-comun
+      DB_URL: jdbc:sqlserver://sqlserver:1433;databaseName=TrabajadorDB;encrypt=true;trustServerCertificate=true
+    deploy:
+      <<: *deploy-microservicio
+      replicas: 1                  # menos carga: se escala solo si hace falta
+
+  autenticacion-ms:
+    <<: *microservicio
+    image: ${REGISTRY:-encomiendas}/autenticacion-ms:${TAG:-latest}
+    environment:
+      <<: *entorno-comun
+      DB_URL: jdbc:sqlserver://sqlserver:1433;databaseName=AutenticacionDB;encrypt=true;trustServerCertificate=true
+    deploy:
+      <<: *deploy-microservicio
+      replicas: 1
+
+  # ---------- Gateway: único puerto publicado ----------
+  gateway:
+    image: nginxinc/nginx-unprivileged:stable-alpine
+    configs:
+      - source: nginx_conf
+        target: /etc/nginx/nginx.conf
+    ports:
+      - target: 8000
+        published: ${GATEWAY_PORT:-80}
+        protocol: tcp
+        mode: ingress              # routing mesh: responde en el puerto de cualquier nodo
+    networks: [backend]
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8000/salud"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+    deploy:
+      replicas: 2
+      resources:
+        limits:
+          cpus: "0.25"
+          memory: 64M
+      restart_policy:
+        condition: any
+      update_config:
+        parallelism: 1
+        order: start-first
+
+networks:
+  backend:
+    driver: overlay                # red que abarca todos los nodos del clúster
+
+volumes:
+  sqlserver-data:
+
+secrets:
+  mssql_sa_password:
+    external: true                 # se crea antes del despliegue (iniciar-swarm.ps1 / pipeline)
+
+configs:
+  nginx_conf:
+    # Los configs de Swarm no se pueden modificar: si cambia nginx.conf, subir NGINX_CONF_VERSION.
+    name: encomiendas_nginx_${NGINX_CONF_VERSION:-v1}
+    file: ./nginx/nginx.conf

@@ -1,0 +1,4 @@
+# Contexto de build de la raíz (lo usa docker/db-init/Dockerfile). Solo necesita sql/ y docker/.
+*
+!sql/
+!docker/db-init/
