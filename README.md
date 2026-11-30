@@ -31,12 +31,13 @@ cd encomiendas
 
 ## 2. Crear las bases de datos
 
-Crear en SQL Server las bases `PedidosDB`, `LogisticaDB` y `TrabajadorDB` con sus tablas. Los scripts de creación están en la carpeta `sql/`:
+Crear en SQL Server las bases `PedidosDB`, `LogisticaDB`, `TrabajadorDB` y `AutenticacionDB` con sus tablas. Los scripts de creación están en la carpeta `sql/`:
 
 - `01_PedidosDB.sql`
 - `02_LogisticaDB.sql`
 - `03_datos_prueba_PedidosDB.sql` (datos de prueba, opcional)
 - `04_TrabajadorDB.sql`
+- `05_AutenticacionDB.sql` (incluye roles y permisos)
 
 ## 3. Configurar credenciales
 
@@ -116,78 +117,155 @@ Importar en Postman las colecciones de cada microservicio:
 - `trabajadores-ms/postman/trabajadores-ms.postman_collection.json`
 - `autenticacion-ms/postman/autenticacion-ms.postman_collection.json`
 
-Antes de ejecutar, ajustar las variables (`pedidoId`, `codigoSeguimiento`, `vehiculoId`, `rutaId`, `trabajadorId`) con los valores que devuelven los `POST` de creación.
+Cada colección se ejecuta completa con el **Collection Runner**, en orden. Las peticiones de creación guardan el `id` devuelto en una variable de la colección, así que no hay que copiar IDs a mano. Cada petición tiene un test que valida el código HTTP esperado, y los casos de error validan además el formato del cuerpo.
 
-### Endpoints de pedidos
+Para logística, ajustar antes `pedidoId` (un pedido existente) y `conductorId` (un trabajador existente).
+
+### Convenciones de la API
+
+| Situación | Código |
+|---|---|
+| Creación correcta (incluye cabecera `Location`) | 201 |
+| Consulta, actualización o cambio de estado correcto | 200 |
+| Eliminación correcta | 204 |
+| Datos inválidos, JSON mal formado, parámetro con valor no válido o regla de negocio incumplida | 400 |
+| Credenciales incorrectas (solo login) | 401 |
+| El recurso o la ruta no existe | 404 |
+| Método HTTP no permitido en la ruta | 405 |
+| Conflicto con el estado actual: duplicado, transición no permitida, recurso en uso | 409 |
+| Error inesperado | 500 |
+
+Todos los errores responden con el mismo formato:
+
+```json
+{
+  "timestamp": "2026-11-30T10:15:30",
+  "status": 409,
+  "error": "Conflict",
+  "mensaje": "Transición no válida: PENDIENTE_PAGO → ENTREGADO (el siguiente estado permitido es PAGADO)",
+  "ruta": "/api/v1/pedidos/1/estado",
+  "detalles": []
+}
+```
+
+En errores de validación, `detalles` trae un elemento por cada campo inválido (por ejemplo `"celular: debe tener 9 dígitos y comenzar con 9"`).
+
+### Arquitectura interna (igual en los cuatro microservicios)
+
+```
+com.encomiendas.<servicio>
+├── controller      Endpoints REST. Solo recibe DTOs, delega al service y arma la respuesta HTTP.
+├── dto             Records de entrada (con validaciones) y de salida. ErrorRespuesta.
+├── service         Interfaces con los casos de uso.
+│   └── impl        Implementaciones (@Service, @Transactional). Aquí viven las reglas de negocio.
+├── repository      Interfaces Spring Data JPA.
+├── model           Entidades JPA. Nunca salen del service.
+└── exception       Excepciones propias y ManejadorGlobalExcepciones (@RestControllerAdvice).
+```
+
+| Excepción | Código |
+|---|---|
+| `RecursoNoEncontradoException` | 404 |
+| `SolicitudInvalidaException` | 400 |
+| `ConflictoException` | 409 |
+| `CredencialesInvalidasException` (autenticacion-ms) | 401 |
+| `DataIntegrityViolationException` (restricción de SQL Server) | 409 |
+
+### Endpoints de pedidos (`pedidos-ms`, puerto 8080)
 
 | Método | Ruta | Descripción | Respuesta exitosa |
 |---|---|---|---|
-| POST | `/api/v1/pedidos` | Crea un pedido | 201 |
-| GET | `/api/v1/pedidos/seguimiento/{codigo}` | Consulta por código de seguimiento | 200 |
+| POST | `/api/v1/personas` | Crea un remitente o destinatario | 201 |
+| GET | `/api/v1/personas` | Lista las personas | 200 |
+| GET | `/api/v1/personas/{id}` | Consulta una persona | 200 |
+| PUT | `/api/v1/personas/{id}` | Reemplaza los datos de una persona | 200 |
+| DELETE | `/api/v1/personas/{id}` | Elimina una persona sin pedidos | 204 |
+| POST | `/api/v1/pedidos` | Crea un pedido (queda en `PENDIENTE_PAGO`) | 201 |
+| GET | `/api/v1/pedidos` | Lista todos los pedidos | 200 |
 | GET | `/api/v1/pedidos?estado={estado}` | Lista pedidos por estado | 200 |
+| GET | `/api/v1/pedidos/{id}` | Consulta un pedido | 200 |
+| GET | `/api/v1/pedidos/seguimiento/{codigo}` | Consulta por código de seguimiento | 200 |
+| GET | `/api/v1/pedidos/{id}/historial` | Historial de estados del pedido | 200 |
+| PUT | `/api/v1/pedidos/{id}` | Modifica el pedido (solo en `PENDIENTE_PAGO`) | 200 |
 | PATCH | `/api/v1/pedidos/{id}/estado` | Avanza al siguiente estado | 200 |
+| PATCH | `/api/v1/pedidos/{id}/calificacion` | Califica de 1 a 5 (solo `ENTREGADO`) | 200 |
 | DELETE | `/api/v1/pedidos/{id}` | Elimina un pedido (solo en `PENDIENTE_PAGO`) | 204 |
 
-Errores: 400 (datos inválidos), 404 (no existe), 409 (transición de estado no permitida o eliminación no permitida).
+Reglas:
+- Los estados avanzan de a uno: `PENDIENTE_PAGO → PAGADO → ASIGNADO → EN_TRANSITO → ENTREGADO`. Cada cambio queda en el historial.
+- El peso máximo es 50 kg y la declaración de contenido debe aceptarse.
+- El remitente y el destinatario deben ser personas distintas.
+- Una persona con pedidos no se puede eliminar.
 
-### Endpoints de logística
+### Endpoints de logística (`logistica-ms`, puerto 8081)
 
 | Método | Ruta | Descripción | Respuesta exitosa |
 |---|---|---|---|
 | POST | `/api/v1/vehiculos` | Registra un vehículo (patente de 6 caracteres) | 201 |
-| GET | `/api/v1/vehiculos` | Lista los vehículos | 200 |
+| GET | `/api/v1/vehiculos` | Lista los vehículos (filtro opcional `?estado=`) | 200 |
 | GET | `/api/v1/vehiculos/{id}` | Consulta un vehículo | 200 |
+| PUT | `/api/v1/vehiculos/{id}` | Modifica patente y capacidad | 200 |
 | PATCH | `/api/v1/vehiculos/{id}/estado` | Cambia el estado (`DISPONIBLE` o `EN_MANTENCION`) | 200 |
+| DELETE | `/api/v1/vehiculos/{id}` | Elimina un vehículo sin asignaciones | 204 |
 | POST | `/api/v1/rutas` | Crea una ruta | 201 |
 | GET | `/api/v1/rutas` | Lista las rutas | 200 |
+| GET | `/api/v1/rutas/{id}` | Consulta una ruta | 200 |
+| PUT | `/api/v1/rutas/{id}` | Modifica una ruta | 200 |
+| DELETE | `/api/v1/rutas/{id}` | Elimina una ruta sin asignaciones | 204 |
 | POST | `/api/v1/asignaciones` | Asigna un pedido a un vehículo y una ruta | 201 |
-| GET | `/api/v1/asignaciones` | Lista las asignaciones | 200 |
+| GET | `/api/v1/asignaciones` | Lista las asignaciones (filtro opcional `?estado=`) | 200 |
+| GET | `/api/v1/asignaciones/{id}` | Consulta una asignación | 200 |
+| PATCH | `/api/v1/asignaciones/{id}/estado` | Cierra una asignación activa (`FINALIZADA` o `CANCELADA`) | 200 |
+| DELETE | `/api/v1/asignaciones/{id}` | Elimina una asignación que no esté activa | 204 |
 
-Reglas de la asignación:
+Reglas:
 - El vehículo debe estar `DISPONIBLE` y no tener otra asignación activa.
 - El peso del pedido no puede superar la capacidad del vehículo.
 - Un pedido no puede tener dos asignaciones activas.
+- Un vehículo con una asignación activa no puede pasar a mantención.
+- Vehículos y rutas con asignaciones registradas no se eliminan, para no perder la trazabilidad.
 
-Errores: 400 (datos inválidos o peso excedido), 404 (vehículo, ruta o pedido no existe), 409 (vehículo no disponible o pedido ya asignado).
+**Nota de diseño:** `logistica-ms` no consulta a `pedidos-ms` para conocer el peso del pedido. Por eso el peso se envía en el cuerpo de la asignación.
 
-**Nota de diseño:** `logistica-ms` no consulta a `pedidos-ms` para conocer el peso del pedido. Por eso el peso se envía en el cuerpo de la asignación. Una versión futura debería obtenerlo mediante una llamada HTTP entre servicios.
-
-### Endpoints de trabajadores
+### Endpoints de trabajadores (`trabajadores-ms`, puerto 8082)
 
 | Método | Ruta | Descripción | Respuesta exitosa |
 |---|---|---|---|
 | POST | `/api/v1/trabajadores` | Crea un trabajador | 201 |
 | GET | `/api/v1/trabajadores` | Lista los trabajadores | 200 |
 | GET | `/api/v1/trabajadores/{id}` | Consulta un trabajador | 200 |
+| PUT | `/api/v1/trabajadores/{id}` | Reemplaza los datos de un trabajador | 200 |
 | PATCH | `/api/v1/trabajadores/{id}/activo` | Invierte el estado activo (sin body) | 200 |
 | DELETE | `/api/v1/trabajadores/{id}` | Borra el trabajador de la tabla | 204 |
 
 Reglas:
 - `cargoId = 1` corresponde a conductor, que debe tener número de licencia. `cargoId = 2` corresponde a administrativo, que no la necesita. La licencia de un administrativo se guarda vacía aunque se envíe.
-- El rut no puede repetirse.
+- El rut no puede repetirse. La fecha de ingreso no puede ser futura.
 
-Errores: 400 (datos inválidos o conductor sin licencia), 404 (no existe), 409 (rut repetido).
-
-### Endpoints de autenticación
+### Endpoints de autenticación (`autenticacion-ms`, puerto 8083)
 
 | Método | Ruta | Descripción | Respuesta exitosa |
 |---|---|---|---|
+| GET | `/api/v1/roles` | Lista los roles con sus permisos | 200 |
 | POST | `/api/v1/usuarios` | Crea un usuario con clave y roles | 201 |
 | GET | `/api/v1/usuarios` | Lista los usuarios (sin clave) | 200 |
+| GET | `/api/v1/usuarios/{id}` | Consulta un usuario | 200 |
+| PUT | `/api/v1/usuarios/{id}` | Modifica username, trabajador y roles; la clave solo si se envía | 200 |
+| PATCH | `/api/v1/usuarios/{id}/activo` | Invierte el estado activo (sin body) | 200 |
+| DELETE | `/api/v1/usuarios/{id}` | Elimina un usuario | 204 |
 | POST | `/api/v1/auth/login` | Valida usuario y clave; registra el último acceso | 200 |
 
 Reglas:
 - La clave se guarda cifrada con BCrypt; nunca se devuelve en las respuestas.
 - Cada usuario queda vinculado a un trabajador (`trabajadorId`) y tiene uno o más roles.
-- Los roles se buscan por nombre; si un rol no existe, la creación falla.
-- Un usuario inactivo no puede iniciar sesión.
-- El login no entrega token todavía. JWT queda pendiente para una versión futura.
+- Los roles se buscan por nombre; si un rol no existe, la operación falla con 404.
+- Un usuario inactivo no puede iniciar sesión. El mensaje de error del login es el mismo para usuario inexistente, inactivo o clave incorrecta.
 
-Errores: 400 (datos inválidos), 401 (usuario o clave incorrectos; el mensaje es el mismo en los tres casos), 404 (rol no existe), 409 (username repetido).
+## Pruebas automatizadas
 
-## Estado del proyecto
+Cada microservicio tiene pruebas unitarias de su capa de servicio (JUnit 5 + Mockito). Los repositorios se simulan, así que las pruebas no necesitan SQL Server y se ejecutan en el pipeline de CI:
 
-- `pedidos-ms`: completo. Entidades, repositorios, servicio, controlador, validaciones, manejo de errores y colección de Postman.
-- `logistica-ms`: completo en vehículos, rutas y asignaciones, con colección de Postman.
-- `trabajadores-ms`: completo en trabajadores, con colección de Postman.
-- `autenticacion-ms`: completo en usuarios y login (sin JWT), con colección de Postman.
+```powershell
+cd pedidos-ms
+.\mvnw.cmd test
+```

@@ -60,6 +60,21 @@ public class Usuario {
         this.creadoEn = LocalDateTime.now();
     }
 
+    // Reemplaza los datos editables (PUT). La clave se cambia aparte porque es opcional.
+    public void actualizar(String username, Long trabajadorId, Set<Rol> roles) {
+        this.username = username;
+        this.trabajadorId = trabajadorId;
+        this.roles = roles;
+    }
+
+    public void cambiarPassword(String passwordHash) {
+        this.passwordHash = passwordHash;
+    }
+
+    public void setActivo(boolean activo) {
+        this.activo = activo;
+    }
+
     public void registrarAcceso() {
         this.ultimoAcceso = LocalDateTime.now();
     }

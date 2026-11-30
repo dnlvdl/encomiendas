@@ -42,6 +42,12 @@ public class Vehiculo {
         this.estado = Estado.DISPONIBLE;
     }
 
+    // Reemplaza los datos editables (PUT). El estado se cambia por su propio endpoint.
+    public void actualizar(String patente, BigDecimal capacidadKg) {
+        this.patente = patente;
+        this.capacidadKg = capacidadKg;
+    }
+
     public Long getId() {
         return id;
     }

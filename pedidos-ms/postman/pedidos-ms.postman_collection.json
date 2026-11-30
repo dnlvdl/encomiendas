@@ -1,134 +1,773 @@
 {
   "info": {
+    "_postman_id": "a11cdb8c-c0f8-52d5-a050-dab9817cfe97",
     "name": "pedidos-ms",
-    "description": "Pruebas de los endpoints de pedidos (pedidos-ms). Antes de ejecutar, ajusta pedidoId y codigoSeguimiento con los valores que devuelve el POST de crear pedido.",
+    "description": "Pruebas de pedidos-ms. Ejecutar en orden con el Collection Runner. baseUrl apunta al servicio directo (puerto 8080); para probar vía API Gateway, cambie baseUrl por la URL del gateway.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
-  "variable": [
-    { "key": "baseUrl", "value": "http://localhost:8080" },
-    { "key": "pedidoId", "value": "1" },
-    { "key": "codigoSeguimiento", "value": "ENC-REEMPLAZAR" }
-  ],
   "item": [
     {
-      "name": "1 - Crear pedido (201)",
-      "request": {
-        "method": "POST",
-        "header": [{ "key": "Content-Type", "value": "application/json" }],
-        "body": {
-          "mode": "raw",
-          "raw": "{\"remitenteId\": 1, \"destinatarioId\": 2, \"sucursalId\": 1, \"destinoDireccionId\": 2, \"tamano\": \"MEDIANO\", \"pesoKg\": 2.50, \"esFragil\": true, \"esRigido\": false, \"esDelicado\": false, \"declaracionAceptada\": true}"
+      "name": "Personas",
+      "item": [
+        {
+          "name": "Crear remitente",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 201\", () => pm.response.to.have.status(201));",
+                  "if (pm.response.code === 201) { pm.collectionVariables.set(\"remitenteId\", pm.response.json().id); }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/personas",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"rut\": \"11222333\",\n  \"dv\": \"9\",\n  \"primerNombre\": \"Carla\",\n  \"primerApellido\": \"Muñoz\",\n  \"segundoApellido\": \"Vera\",\n  \"celular\": \"911222333\",\n  \"correo\": \"carla@test.cl\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
         },
-        "url": {
-          "raw": "{{baseUrl}}/api/v1/pedidos",
-          "host": ["{{baseUrl}}"],
-          "path": ["api", "v1", "pedidos"]
-        }
-      }
-    },
-    {
-      "name": "2 - Seguimiento por código (200)",
-      "request": {
-        "method": "GET",
-        "url": {
-          "raw": "{{baseUrl}}/api/v1/pedidos/seguimiento/{{codigoSeguimiento}}",
-          "host": ["{{baseUrl}}"],
-          "path": ["api", "v1", "pedidos", "seguimiento", "{{codigoSeguimiento}}"]
-        }
-      }
-    },
-    {
-      "name": "3 - Cambiar estado a PAGADO (200)",
-      "request": {
-        "method": "PATCH",
-        "header": [{ "key": "Content-Type", "value": "application/json" }],
-        "body": {
-          "mode": "raw",
-          "raw": "{\"estado\": \"PAGADO\", \"observacion\": \"Pago recibido\"}"
+        {
+          "name": "Crear destinatario",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 201\", () => pm.response.to.have.status(201));",
+                  "if (pm.response.code === 201) { pm.collectionVariables.set(\"destinatarioId\", pm.response.json().id); }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/personas",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"rut\": \"22333444\",\n  \"dv\": \"K\",\n  \"primerNombre\": \"Tomás\",\n  \"primerApellido\": \"Reyes\",\n  \"segundoApellido\": \"Lagos\",\n  \"celular\": \"922333444\",\n  \"correo\": \"tomas@test.cl\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
         },
-        "url": {
-          "raw": "{{baseUrl}}/api/v1/pedidos/{{pedidoId}}/estado",
-          "host": ["{{baseUrl}}"],
-          "path": ["api", "v1", "pedidos", "{{pedidoId}}", "estado"]
-        }
-      }
-    },
-    {
-      "name": "4 - Error: saltar estado (409)",
-      "request": {
-        "method": "PATCH",
-        "header": [{ "key": "Content-Type", "value": "application/json" }],
-        "body": {
-          "mode": "raw",
-          "raw": "{\"estado\": \"ENTREGADO\"}"
+        {
+          "name": "Crear con rut duplicado (409)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 409\", () => pm.response.to.have.status(409));",
+                  "pm.test(\"Formato de error\", () => { const j = pm.response.json(); pm.expect(j).to.have.property(\"mensaje\"); pm.expect(j.status).to.eql(pm.response.code); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/personas",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"rut\": \"11222333\",\n  \"dv\": \"9\",\n  \"primerNombre\": \"Otra\",\n  \"primerApellido\": \"Persona\",\n  \"segundoApellido\": \"X\",\n  \"celular\": \"911222333\",\n  \"correo\": \"otra@test.cl\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
         },
-        "url": {
-          "raw": "{{baseUrl}}/api/v1/pedidos/{{pedidoId}}/estado",
-          "host": ["{{baseUrl}}"],
-          "path": ["api", "v1", "pedidos", "{{pedidoId}}", "estado"]
-        }
-      }
-    },
-    {
-      "name": "5 - Error: peso excedido (400)",
-      "request": {
-        "method": "POST",
-        "header": [{ "key": "Content-Type", "value": "application/json" }],
-        "body": {
-          "mode": "raw",
-          "raw": "{\"remitenteId\": 1, \"destinatarioId\": 2, \"sucursalId\": 1, \"destinoDireccionId\": 2, \"tamano\": \"GRANDE\", \"pesoKg\": 60, \"esFragil\": false, \"esRigido\": false, \"esDelicado\": false, \"declaracionAceptada\": true}"
+        {
+          "name": "Crear con celular inválido (400)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 400\", () => pm.response.to.have.status(400));",
+                  "pm.test(\"Formato de error\", () => { const j = pm.response.json(); pm.expect(j).to.have.property(\"mensaje\"); pm.expect(j.status).to.eql(pm.response.code); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/personas",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"rut\": \"33444555\",\n  \"dv\": \"1\",\n  \"primerNombre\": \"Mal\",\n  \"primerApellido\": \"Dato\",\n  \"segundoApellido\": \"X\",\n  \"celular\": \"12345\",\n  \"correo\": \"no-es-correo\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
         },
-        "url": {
-          "raw": "{{baseUrl}}/api/v1/pedidos",
-          "host": ["{{baseUrl}}"],
-          "path": ["api", "v1", "pedidos"]
+        {
+          "name": "Listar personas",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/personas"
+          }
+        },
+        {
+          "name": "Buscar persona por id",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/personas/{{remitenteId}}"
+          }
+        },
+        {
+          "name": "Actualizar persona (PUT)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/personas/{{remitenteId}}",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"rut\": \"11222333\",\n  \"dv\": \"9\",\n  \"primerNombre\": \"Carla\",\n  \"segundoNombre\": \"Andrea\",\n  \"primerApellido\": \"Muñoz\",\n  \"segundoApellido\": \"Vera\",\n  \"celular\": \"911222333\",\n  \"correo\": \"carla.munoz@test.cl\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Buscar persona inexistente (404)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 404\", () => pm.response.to.have.status(404));",
+                  "pm.test(\"Formato de error\", () => { const j = pm.response.json(); pm.expect(j).to.have.property(\"mensaje\"); pm.expect(j.status).to.eql(pm.response.code); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/personas/999999"
+          }
         }
-      }
+      ]
     },
     {
-      "name": "6 - Error: código inexistente (404)",
-      "request": {
-        "method": "GET",
-        "url": {
-          "raw": "{{baseUrl}}/api/v1/pedidos/seguimiento/NOEXISTE",
-          "host": ["{{baseUrl}}"],
-          "path": ["api", "v1", "pedidos", "seguimiento", "NOEXISTE"]
+      "name": "Pedidos",
+      "item": [
+        {
+          "name": "Crear pedido",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 201\", () => pm.response.to.have.status(201));",
+                  "if (pm.response.code === 201) { pm.collectionVariables.set(\"pedidoId\", pm.response.json().id); }",
+                  "if (pm.response.code === 201) { pm.collectionVariables.set(\"codigoSeguimiento\", pm.response.json().codigoSeguimiento); }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/pedidos",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"remitenteId\": {{remitenteId}},\n  \"destinatarioId\": {{destinatarioId}},\n  \"sucursalId\": 1,\n  \"destinoDireccionId\": 2,\n  \"tamano\": \"MEDIANO\",\n  \"pesoKg\": 2.5,\n  \"esFragil\": true,\n  \"esRigido\": false,\n  \"esDelicado\": false,\n  \"declaracionAceptada\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Crear pedido sobre 50 kg (400)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 400\", () => pm.response.to.have.status(400));",
+                  "pm.test(\"Formato de error\", () => { const j = pm.response.json(); pm.expect(j).to.have.property(\"mensaje\"); pm.expect(j.status).to.eql(pm.response.code); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/pedidos",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"remitenteId\": {{remitenteId}},\n  \"destinatarioId\": {{destinatarioId}},\n  \"sucursalId\": 1,\n  \"destinoDireccionId\": 2,\n  \"tamano\": \"MEDIANO\",\n  \"pesoKg\": 60,\n  \"esFragil\": true,\n  \"esRigido\": false,\n  \"esDelicado\": false,\n  \"declaracionAceptada\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Crear sin aceptar declaración (400)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 400\", () => pm.response.to.have.status(400));",
+                  "pm.test(\"Formato de error\", () => { const j = pm.response.json(); pm.expect(j).to.have.property(\"mensaje\"); pm.expect(j.status).to.eql(pm.response.code); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/pedidos",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"remitenteId\": {{remitenteId}},\n  \"destinatarioId\": {{destinatarioId}},\n  \"sucursalId\": 1,\n  \"destinoDireccionId\": 2,\n  \"tamano\": \"MEDIANO\",\n  \"pesoKg\": 2.5,\n  \"esFragil\": true,\n  \"esRigido\": false,\n  \"esDelicado\": false,\n  \"declaracionAceptada\": false\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Listar todos",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/pedidos"
+          }
+        },
+        {
+          "name": "Listar por estado",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/pedidos?estado=PENDIENTE_PAGO"
+          }
+        },
+        {
+          "name": "Listar con estado inválido (400)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 400\", () => pm.response.to.have.status(400));",
+                  "pm.test(\"Formato de error\", () => { const j = pm.response.json(); pm.expect(j).to.have.property(\"mensaje\"); pm.expect(j.status).to.eql(pm.response.code); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/pedidos?estado=XYZ"
+          }
+        },
+        {
+          "name": "Buscar por id",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/pedidos/{{pedidoId}}"
+          }
+        },
+        {
+          "name": "Seguimiento por código",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/pedidos/seguimiento/{{codigoSeguimiento}}"
+          }
+        },
+        {
+          "name": "Seguimiento inexistente (404)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 404\", () => pm.response.to.have.status(404));",
+                  "pm.test(\"Formato de error\", () => { const j = pm.response.json(); pm.expect(j).to.have.property(\"mensaje\"); pm.expect(j.status).to.eql(pm.response.code); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/pedidos/seguimiento/NOEXISTE"
+          }
+        },
+        {
+          "name": "Actualizar pedido (PUT)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/pedidos/{{pedidoId}}",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"remitenteId\": {{remitenteId}},\n  \"destinatarioId\": {{destinatarioId}},\n  \"sucursalId\": 1,\n  \"destinoDireccionId\": 2,\n  \"tamano\": \"GRANDE\",\n  \"pesoKg\": 8,\n  \"esFragil\": true,\n  \"esRigido\": false,\n  \"esDelicado\": false\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Cambiar estado a PAGADO",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/pedidos/{{pedidoId}}/estado",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"estado\": \"PAGADO\",\n  \"observacion\": \"Pago recibido\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Saltar a ENTREGADO (409)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 409\", () => pm.response.to.have.status(409));",
+                  "pm.test(\"Formato de error\", () => { const j = pm.response.json(); pm.expect(j).to.have.property(\"mensaje\"); pm.expect(j.status).to.eql(pm.response.code); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/pedidos/{{pedidoId}}/estado",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"estado\": \"ENTREGADO\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Actualizar pedido pagado (409)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 409\", () => pm.response.to.have.status(409));",
+                  "pm.test(\"Formato de error\", () => { const j = pm.response.json(); pm.expect(j).to.have.property(\"mensaje\"); pm.expect(j.status).to.eql(pm.response.code); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/pedidos/{{pedidoId}}",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"remitenteId\": {{remitenteId}},\n  \"destinatarioId\": {{destinatarioId}},\n  \"sucursalId\": 1,\n  \"destinoDireccionId\": 2,\n  \"tamano\": \"MEDIANO\",\n  \"pesoKg\": 2.5,\n  \"esFragil\": true,\n  \"esRigido\": false,\n  \"esDelicado\": false\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Calificar pedido no entregado (409)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 409\", () => pm.response.to.have.status(409));",
+                  "pm.test(\"Formato de error\", () => { const j = pm.response.json(); pm.expect(j).to.have.property(\"mensaje\"); pm.expect(j.status).to.eql(pm.response.code); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/pedidos/{{pedidoId}}/calificacion",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"calificacion\": 5\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Historial de estados",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Tiene 2 registros\", () => pm.expect(pm.response.json().length).to.eql(2));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/pedidos/{{pedidoId}}/historial"
+          }
+        },
+        {
+          "name": "Eliminar pedido pagado (409)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 409\", () => pm.response.to.have.status(409));",
+                  "pm.test(\"Formato de error\", () => { const j = pm.response.json(); pm.expect(j).to.have.property(\"mensaje\"); pm.expect(j.status).to.eql(pm.response.code); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/pedidos/{{pedidoId}}"
+          }
+        },
+        {
+          "name": "Crear pedido para eliminar",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 201\", () => pm.response.to.have.status(201));",
+                  "if (pm.response.code === 201) { pm.collectionVariables.set(\"pedidoEliminarId\", pm.response.json().id); }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/pedidos",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"remitenteId\": {{remitenteId}},\n  \"destinatarioId\": {{destinatarioId}},\n  \"sucursalId\": 1,\n  \"destinoDireccionId\": 2,\n  \"tamano\": \"MEDIANO\",\n  \"pesoKg\": 2.5,\n  \"esFragil\": true,\n  \"esRigido\": false,\n  \"esDelicado\": false,\n  \"declaracionAceptada\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Eliminar pedido pendiente",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 204\", () => pm.response.to.have.status(204));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/pedidos/{{pedidoEliminarId}}"
+          }
+        },
+        {
+          "name": "Eliminar persona con pedidos (409)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 409\", () => pm.response.to.have.status(409));",
+                  "pm.test(\"Formato de error\", () => { const j = pm.response.json(); pm.expect(j).to.have.property(\"mensaje\"); pm.expect(j.status).to.eql(pm.response.code); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/personas/{{remitenteId}}"
+          }
         }
-      }
+      ]
+    }
+  ],
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:8080"
     },
     {
-      "name": "7 - Listar por estado (200)",
-      "request": {
-        "method": "GET",
-        "url": {
-          "raw": "{{baseUrl}}/api/v1/pedidos?estado=ASIGNADO",
-          "host": ["{{baseUrl}}"],
-          "path": ["api", "v1", "pedidos"],
-          "query": [{ "key": "estado", "value": "ASIGNADO" }]
-        }
-      }
+      "key": "remitenteId",
+      "value": "1"
     },
     {
-      "name": "8 - Eliminar pedido PENDIENTE_PAGO (204)",
-      "request": {
-        "method": "DELETE",
-        "url": {
-          "raw": "{{baseUrl}}/api/v1/pedidos/{{pedidoId}}",
-          "host": ["{{baseUrl}}"],
-          "path": ["api", "v1", "pedidos", "{{pedidoId}}"]
-        }
-      }
+      "key": "destinatarioId",
+      "value": "2"
     },
     {
-      "name": "9 - Error: eliminar pedido ya pagado (409)",
-      "request": {
-        "method": "DELETE",
-        "url": {
-          "raw": "{{baseUrl}}/api/v1/pedidos/{{pedidoId}}",
-          "host": ["{{baseUrl}}"],
-          "path": ["api", "v1", "pedidos", "{{pedidoId}}"]
-        }
-      }
+      "key": "pedidoId",
+      "value": "1"
+    },
+    {
+      "key": "codigoSeguimiento",
+      "value": "ENC-REEMPLAZAR"
+    },
+    {
+      "key": "pedidoEliminarId",
+      "value": "1"
     }
   ]
 }
