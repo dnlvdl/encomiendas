@@ -10,7 +10,11 @@ import jakarta.validation.constraints.Pattern;
 
 public class VehiculoDto {
 
-    public record Crear(
+    private VehiculoDto() {
+    }
+
+    /** Usado en POST y PUT. */
+    public record Guardar(
             @NotNull @Pattern(regexp = "[A-Z0-9]{6}", message = "debe tener 6 caracteres en mayúsculas o números") String patente,
             @NotNull @DecimalMin("0.01") BigDecimal capacidadKg) {
     }

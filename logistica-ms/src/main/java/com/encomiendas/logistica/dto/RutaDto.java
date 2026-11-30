@@ -8,7 +8,11 @@ import jakarta.validation.constraints.Size;
 
 public class RutaDto {
 
-    public record Crear(
+    private RutaDto() {
+    }
+
+    /** Usado en POST y PUT. */
+    public record Guardar(
             @NotBlank @Size(max = 100) String nombre,
             @NotNull Long comunaId) {
     }

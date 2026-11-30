@@ -30,6 +30,11 @@ public class Ruta {
         this.comunaId = comunaId;
     }
 
+    public void actualizar(String nombre, Long comunaId) {
+        this.nombre = nombre;
+        this.comunaId = comunaId;
+    }
+
     public Long getId() {
         return id;
     }
