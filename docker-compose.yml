@@ -1,0 +1,96 @@
+# Entorno local completo: SQL Server + los cuatro microservicios.
+#   1. copy .env.example .env   (y cambiar la clave)
+#   2. docker compose up -d --build
+#   3. docker compose ps        (todos "healthy")
+name: encomiendas
+
+# Configuración común de los microservicios (ancla YAML reutilizada abajo).
+x-microservicio: &microservicio
+  environment: &entorno-comun
+    DB_USER: sa
+    DB_PASSWORD: ${MSSQL_SA_PASSWORD}
+    SHOW_SQL: "false"
+  depends_on:
+    db-init:
+      condition: service_completed_successfully
+  restart: unless-stopped
+  networks: [backend]
+
+services:
+
+  sqlserver:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: Developer
+      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:?Defina MSSQL_SA_PASSWORD en el archivo .env}
+    ports:
+      # 14333 en el PC para no chocar con un SQL Server instalado. En SSMS: localhost,14333
+      - "14333:1433"
+    volumes:
+      - sqlserver-data:/var/opt/mssql
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -C -b -Q 'SELECT 1' -o /dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+      start_period: 30s
+    networks: [backend]
+
+  # Contenedor de un solo uso: crea las bases con los scripts de sql/ y termina.
+  db-init:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    entrypoint: ["bash", "/scripts/init-db.sh"]
+    environment:
+      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD}
+      DB_HOST: sqlserver
+    volumes:
+      - ./sql:/sql:ro
+      - ./docker/db-init/init-db.sh:/scripts/init-db.sh:ro
+    depends_on:
+      sqlserver:
+        condition: service_healthy
+    restart: "no"
+    networks: [backend]
+
+  pedidos-ms:
+    <<: *microservicio
+    build: ./pedidos-ms
+    image: encomiendas/pedidos-ms:latest
+    environment:
+      <<: *entorno-comun
+      DB_URL: jdbc:sqlserver://sqlserver:1433;databaseName=PedidosDB;encrypt=true;trustServerCertificate=true
+    ports: ["8080:8080"]
+
+  logistica-ms:
+    <<: *microservicio
+    build: ./logistica-ms
+    image: encomiendas/logistica-ms:latest
+    environment:
+      <<: *entorno-comun
+      DB_URL: jdbc:sqlserver://sqlserver:1433;databaseName=LogisticaDB;encrypt=true;trustServerCertificate=true
+    ports: ["8081:8081"]
+
+  trabajadores-ms:
+    <<: *microservicio
+    build: ./trabajadores-ms
+    image: encomiendas/trabajadores-ms:latest
+    environment:
+      <<: *entorno-comun
+      DB_URL: jdbc:sqlserver://sqlserver:1433;databaseName=TrabajadorDB;encrypt=true;trustServerCertificate=true
+    ports: ["8082:8082"]
+
+  autenticacion-ms:
+    <<: *microservicio
+    build: ./autenticacion-ms
+    image: encomiendas/autenticacion-ms:latest
+    environment:
+      <<: *entorno-comun
+      DB_URL: jdbc:sqlserver://sqlserver:1433;databaseName=AutenticacionDB;encrypt=true;trustServerCertificate=true
+    ports: ["8083:8083"]
+
+volumes:
+  sqlserver-data:
+
+networks:
+  backend:

@@ -108,6 +108,61 @@ Después de `clean package`, el archivo queda en `target/`:
 java -jar target\pedidos-ms-0.0.1-SNAPSHOT.jar
 ```
 
+## Ejecución con Docker
+
+Levanta SQL Server y los cuatro microservicios en contenedores, sin instalar Java ni SQL Server en el equipo. Solo se necesita **Docker Desktop**.
+
+### Archivos
+
+| Archivo | Función |
+|---|---|
+| `<servicio>/Dockerfile` | Imagen del microservicio, en dos etapas: compila con JDK y ejecuta solo con JRE |
+| `<servicio>/.dockerignore` | Excluye `target/`, Postman y documentación del contexto de build |
+| `docker-compose.yml` | SQL Server, inicialización de bases y los cuatro microservicios en una red interna |
+| `docker/db-init/init-db.sh` | Ejecuta los scripts de `sql/` la primera vez (solo crea las bases que faltan) |
+| `.env.example` | Plantilla de la clave de SQL Server; se copia como `.env`, que no se sube a Git |
+
+### Buenas prácticas aplicadas en los Dockerfile
+
+| Práctica | Cómo se aplica |
+|---|---|
+| Build multi-etapa | El JDK y Maven quedan en la etapa `build`; la imagen final solo trae el JRE (Alpine) |
+| Caché de dependencias | Se copia primero el `pom.xml` y se ejecuta `dependency:go-offline`; cambiar código no vuelve a descargar dependencias |
+| Capas de Spring Boot | El jar se extrae en capas (`dependencies`, `spring-boot-loader`, `snapshot-dependencies`, `application`); al cambiar el código solo cambia la última |
+| Usuario sin privilegios | El proceso corre como `spring`, no como `root` |
+| Healthcheck | `HEALTHCHECK` consulta `/actuator/health`, que incluye la conexión a SQL Server |
+| Memoria de la JVM | `-XX:MaxRAMPercentage=75.0` ajusta la JVM al límite del contenedor |
+| Sin secretos en la imagen | Las credenciales llegan por variables de entorno (`DB_URL`, `DB_USER`, `DB_PASSWORD`) |
+
+### Pasos
+
+```powershell
+# 1. Crear el archivo de secretos y editar la clave
+copy .env.example .env
+notepad .env
+
+# 2. Construir las imágenes y levantar todo
+docker compose up -d --build
+
+# 3. Ver el estado (esperar a que los cuatro servicios digan "healthy")
+docker compose ps
+
+# 4. Probar
+curl.exe http://localhost:8080/actuator/health
+curl.exe http://localhost:8080/api/v1/pedidos
+```
+
+Los microservicios quedan en los mismos puertos que en local (8080 a 8083), así que las colecciones Postman sirven sin cambios. SQL Server queda accesible desde SSMS en `localhost,14333` con el usuario `sa`.
+
+Comandos útiles:
+
+```powershell
+docker compose logs -f pedidos-ms     # ver el log de un servicio
+docker compose logs db-init           # ver la creación de las bases
+docker compose down                   # detener (los datos se conservan en el volumen)
+docker compose down -v                # detener y borrar los datos
+```
+
 ## 5. Probar los endpoints
 
 Importar en Postman las colecciones de cada microservicio:

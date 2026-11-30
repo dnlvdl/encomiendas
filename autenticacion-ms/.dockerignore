@@ -1,0 +1,13 @@
+# Solo se envía al build lo necesario para compilar (contexto más liviano y build más rápido).
+target/
+postman/
+.git
+.gitignore
+.gitattributes
+.vscode/
+.idea/
+*.iml
+*.md
+mvnw.cmd
+Dockerfile
+.dockerignore
