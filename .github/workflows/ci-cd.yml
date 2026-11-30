@@ -157,6 +157,11 @@ jobs:
           aws ssm put-parameter --name "/$STACK/gateway-secret"    --type SecureString --overwrite --value "$GATEWAY_SECRET" > /dev/null
           echo "Parámetros /$STACK/mssql-sa-password y /$STACK/gateway-secret actualizados."
 
+      - name: Instalar Python 3.12 (runtime de las funciones Lambda, lo exige sam build)
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
       - name: Instalar AWS SAM CLI
         uses: aws-actions/setup-sam@v2
         with:

@@ -10,3 +10,8 @@ EP3_JVY0101_Estudiante.pdf
 # Claves de AWS: nunca deben quedar en el repositorio
 *accessKeys*.csv
 *credentials*.csv
+
+# Python
+__pycache__/
+*.pyc
+.aws-sam/
