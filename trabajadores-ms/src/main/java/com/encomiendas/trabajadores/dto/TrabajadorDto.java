@@ -7,12 +7,17 @@ import com.encomiendas.trabajadores.model.Trabajador;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.PastOrPresent;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 
 public class TrabajadorDto {
 
-    public record Crear(
+    private TrabajadorDto() {
+    }
+
+    /** Usado en POST y PUT: el PUT reemplaza todos los campos. */
+    public record Guardar(
             @NotNull @Pattern(regexp = "[0-9]{7,8}", message = "debe tener 7 u 8 dígitos numéricos") String rut,
             @NotNull @Pattern(regexp = "[0-9Kk]", message = "debe ser un dígito o K") String dv,
             @NotBlank @Size(max = 100) String primerNombre,
@@ -22,12 +27,8 @@ public class TrabajadorDto {
             @NotNull @Pattern(regexp = "9[0-9]{8}", message = "debe tener 9 dígitos y comenzar con 9") String celular,
             @NotNull @Email @Size(max = 150) String correo,
             @NotNull Long cargoId,
-            @NotNull LocalDate fechaIngreso,
+            @NotNull @PastOrPresent LocalDate fechaIngreso,
             @Size(max = 20) String licencia) {
-    }
-
-    public record CambioActivo(
-            @NotNull Boolean activo) {
     }
 
     public record Respuesta(

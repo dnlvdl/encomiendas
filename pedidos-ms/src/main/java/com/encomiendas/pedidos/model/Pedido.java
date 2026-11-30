@@ -114,6 +114,21 @@ public class Pedido {
         this.creadoEn = LocalDateTime.now();
     }
 
+    // Reemplaza los datos editables del pedido (PUT). El estado y el código no cambian aquí.
+    public void actualizar(Persona remitente, Persona destinatario, Sucursal sucursal,
+                           Direccion destinoDireccion, Tamano tamano, BigDecimal pesoKg,
+                           boolean esFragil, boolean esRigido, boolean esDelicado) {
+        this.remitente = remitente;
+        this.destinatario = destinatario;
+        this.sucursal = sucursal;
+        this.destinoDireccion = destinoDireccion;
+        this.tamano = tamano;
+        this.pesoKg = pesoKg;
+        this.esFragil = esFragil;
+        this.esRigido = esRigido;
+        this.esDelicado = esDelicado;
+    }
+
     public Long getId() {
         return id;
     }

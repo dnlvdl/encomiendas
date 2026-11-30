@@ -10,12 +10,20 @@ import jakarta.validation.constraints.NotNull;
 
 public class AsignacionDto {
 
+    private AsignacionDto() {
+    }
+
     public record Crear(
             @NotNull Long pedidoId,
             @NotNull Long vehiculoId,
             @NotNull Long rutaId,
             @NotNull Long conductorId,
             @NotNull @DecimalMin("0.01") BigDecimal pesoKg) {
+    }
+
+    /** PATCH /{id}/estado: una asignación ACTIVA pasa a FINALIZADA o CANCELADA. */
+    public record CambioEstado(
+            @NotNull Asignacion.Estado estado) {
     }
 
     public record Respuesta(

@@ -11,5 +11,13 @@ public interface AsignacionRepository extends JpaRepository<Asignacion, Long> {
 
     List<Asignacion> findByVehiculoId(Long vehiculoId);
 
+    List<Asignacion> findByEstado(Asignacion.Estado estado);
+
     Optional<Asignacion> findByPedidoIdAndEstado(Long pedidoId, Asignacion.Estado estado);
+
+    boolean existsByVehiculoIdAndEstado(Long vehiculoId, Asignacion.Estado estado);
+
+    boolean existsByVehiculoId(Long vehiculoId);
+
+    boolean existsByRutaId(Long rutaId);
 }
