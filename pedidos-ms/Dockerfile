@@ -9,8 +9,10 @@ WORKDIR /build
 # y no se vuelven a descargar mientras el pom.xml no cambie.
 COPY .mvn/ .mvn/
 COPY mvnw pom.xml ./
+# Si la descarga falla por la red, se reintenta; y si vuelve a fallar no se corta el build:
+# el paso siguiente (package) descarga lo que falte.
 RUN sed -i 's/\r$//' mvnw && chmod +x mvnw \
-    && ./mvnw -B -q dependency:go-offline
+    && (./mvnw -B -q dependency:go-offline || ./mvnw -B -q dependency:go-offline || true)
 
 # Luego el código fuente. Las pruebas se ejecutan en el pipeline de CI, no aquí.
 COPY src/ src/
