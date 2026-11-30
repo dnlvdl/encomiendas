@@ -6,6 +6,11 @@ set -euo pipefail
 SQLCMD=/opt/mssql-tools18/bin/sqlcmd
 HOST="${DB_HOST:-sqlserver}"
 
+# En Docker Swarm la clave llega como secret (archivo); con docker compose, como variable.
+if [ -z "${MSSQL_SA_PASSWORD:-}" ] && [ -n "${MSSQL_SA_PASSWORD_FILE:-}" ]; then
+    MSSQL_SA_PASSWORD=$(cat "$MSSQL_SA_PASSWORD_FILE")
+fi
+
 conectar() {
     # -C confía en el certificado autofirmado del contenedor; -b corta ante el primer error SQL;
     # -I activa QUOTED_IDENTIFIER (como SSMS), necesario para el índice filtrado de LogisticaDB.

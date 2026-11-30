@@ -39,14 +39,13 @@ services:
 
   # Contenedor de un solo uso: crea las bases con los scripts de sql/ y termina.
   db-init:
-    image: mcr.microsoft.com/mssql/server:2022-latest
-    entrypoint: ["bash", "/scripts/init-db.sh"]
+    build:
+      context: .
+      dockerfile: docker/db-init/Dockerfile
+    image: encomiendas/db-init:latest
     environment:
       MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD}
       DB_HOST: sqlserver
-    volumes:
-      - ./sql:/sql:ro
-      - ./docker/db-init/init-db.sh:/scripts/init-db.sh:ro
     depends_on:
       sqlserver:
         condition: service_healthy
