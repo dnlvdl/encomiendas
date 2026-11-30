@@ -4,10 +4,12 @@ import java.time.LocalDateTime;
 import java.util.List;
 import java.util.UUID;
 
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.encomiendas.pedidos.dto.PedidoDto;
+import com.encomiendas.pedidos.evento.PedidoEvento;
 import com.encomiendas.pedidos.exception.ConflictoException;
 import com.encomiendas.pedidos.exception.RecursoNoEncontradoException;
 import com.encomiendas.pedidos.exception.SolicitudInvalidaException;
@@ -31,17 +33,20 @@ public class PedidoServiceImpl implements PedidoService {
     private final SucursalRepository sucursalRepository;
     private final DireccionRepository direccionRepository;
     private final HistorialEstadoRepository historialRepository;
+    private final ApplicationEventPublisher eventos;
 
     public PedidoServiceImpl(PedidoRepository pedidoRepository,
                              PersonaRepository personaRepository,
                              SucursalRepository sucursalRepository,
                              DireccionRepository direccionRepository,
-                             HistorialEstadoRepository historialRepository) {
+                             HistorialEstadoRepository historialRepository,
+                             ApplicationEventPublisher eventos) {
         this.pedidoRepository = pedidoRepository;
         this.personaRepository = personaRepository;
         this.sucursalRepository = sucursalRepository;
         this.direccionRepository = direccionRepository;
         this.historialRepository = historialRepository;
+        this.eventos = eventos;
     }
 
     @Override
@@ -63,6 +68,8 @@ public class PedidoServiceImpl implements PedidoService {
                 datos.declaracionAceptada());
         pedidoRepository.save(pedido);
         registrarHistorial(pedido, "Pedido creado");
+        // Se envía a la cola SQS después del commit (ver PedidoEventoListener).
+        eventos.publishEvent(PedidoEvento.creado(pedido));
         return PedidoDto.Respuesta.desde(pedido);
     }
 
@@ -134,6 +141,7 @@ public class PedidoServiceImpl implements PedidoService {
 
         pedido.setEstado(datos.estado());
         registrarHistorial(pedido, datos.observacion());
+        eventos.publishEvent(PedidoEvento.cambioDeEstado(pedido, actual));
         return PedidoDto.Respuesta.desde(pedido);
     }
 

@@ -1,0 +1,9 @@
+# Plantilla procesada por la imagen de nginx al arrancar (envsubst): ${GATEWAY_SECRET} se reemplaza
+# por el valor de la variable de entorno y el resultado queda en /etc/nginx/conf.d/seguridad.conf.
+#
+# - Con GATEWAY_SECRET definido (AWS): solo pasa la petición cuya cabecera X-Gateway-Secret coincide.
+# - Con GATEWAY_SECRET vacío (local): la línea queda "" 1 y pasan las peticiones sin cabecera.
+map $http_x_gateway_secret $acceso_gateway {
+    default 0;
+    "${GATEWAY_SECRET}" 1;
+}

@@ -1,0 +1,175 @@
+{
+  "info": {
+    "_postman_id": "6c9fd18f-c4d9-55e2-8ac1-a3348c9394c9",
+    "name": "encomiendas-e2e-aws",
+    "description": "Prueba de extremo a extremo en AWS. Usar con el entorno encomiendas-aws y ejecutar en orden.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "1. Sin API key: el API Gateway rechaza (403)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 403\", () => pm.response.to.have.status(403));",
+              "pm.test(\"Formato de error\", () => { const j = pm.response.json(); pm.expect(j).to.have.property(\"mensaje\"); pm.expect(j.status).to.eql(pm.response.code); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/api/v1/roles"
+      }
+    },
+    {
+      "name": "2. Acceso directo al clúster sin pasar por el API Gateway (403)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 403\", () => pm.response.to.have.status(403));",
+              "pm.test(\"Formato de error\", () => { const j = pm.response.json(); pm.expect(j).to.have.property(\"mensaje\"); pm.expect(j.status).to.eql(pm.response.code); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{clusterUrl}}/api/v1/roles"
+      }
+    },
+    {
+      "name": "3. Crear pedido (API Gateway → gateway nginx → pedidos-ms → SQL Server)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 201\", () => pm.response.to.have.status(201));",
+              "if (pm.response.code === 201) { pm.collectionVariables.set(\"pedidoId\", pm.response.json().id); }",
+              "if (pm.response.code === 201) { pm.collectionVariables.set(\"codigoSeguimiento\", pm.response.json().codigoSeguimiento); }"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "x-api-key",
+            "value": "{{apiKey}}",
+            "description": "Solo se usa con el API Gateway de AWS; en local se ignora"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/pedidos",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"remitenteId\": 1,\n  \"destinatarioId\": 2,\n  \"sucursalId\": 1,\n  \"destinoDireccionId\": 2,\n  \"tamano\": \"MEDIANO\",\n  \"pesoKg\": 2.5,\n  \"esFragil\": true,\n  \"esRigido\": false,\n  \"esDelicado\": false,\n  \"declaracionAceptada\": true\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "4. Pasar el pedido a PAGADO (pedidos-ms publica el evento en SQS)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "PATCH",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "x-api-key",
+            "value": "{{apiKey}}",
+            "description": "Solo se usa con el API Gateway de AWS; en local se ignora"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/pedidos/{{pedidoId}}/estado",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"estado\": \"PAGADO\",\n  \"observacion\": \"Pago por transferencia\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "5. Consultar notificaciones (API Gateway → Lambda → DynamoDB)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+              "pm.test(\"La Lambda generó las 2 notificaciones\", () => pm.expect(pm.response.json().total).to.be.at.least(2));",
+              "pm.test(\"Incluye el pago\", () => pm.expect(pm.response.json().notificaciones.map(n => n.estado)).to.include(\"PAGADO\"));"
+            ]
+          }
+        },
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// Da tiempo a que la función Lambda procese los mensajes de la cola.",
+              "setTimeout(() => {}, 8000);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "x-api-key",
+            "value": "{{apiKey}}",
+            "description": "Solo se usa con el API Gateway de AWS; en local se ignora"
+          }
+        ],
+        "url": "{{baseUrl}}/notificaciones/{{codigoSeguimiento}}"
+      }
+    }
+  ],
+  "variable": [
+    {
+      "key": "pedidoId",
+      "value": "1"
+    },
+    {
+      "key": "codigoSeguimiento",
+      "value": "ENC-REEMPLAZAR"
+    }
+  ]
+}

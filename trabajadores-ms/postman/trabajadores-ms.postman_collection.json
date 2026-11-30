@@ -2,7 +2,7 @@
   "info": {
     "_postman_id": "acc14075-e58c-5bd6-b840-d127d5f128f2",
     "name": "trabajadores-ms",
-    "description": "Pruebas de trabajadores-ms. Ejecutar en orden con el Collection Runner. baseUrl apunta al servicio directo (puerto 8082); para probar vía API Gateway, cambie baseUrl por la URL del gateway.",
+    "description": "Pruebas de trabajadores-ms. Ejecutar en orden con el Collection Runner. baseUrl apunta al servicio directo (puerto 8082). Para probar a través del gateway de Swarm o del API Gateway de AWS, seleccione el entorno correspondiente de la carpeta postman/.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "item": [
@@ -29,6 +29,11 @@
               {
                 "key": "Content-Type",
                 "value": "application/json"
+              },
+              {
+                "key": "x-api-key",
+                "value": "{{apiKey}}",
+                "description": "Solo se usa con el API Gateway de AWS; en local se ignora"
               }
             ],
             "url": "{{baseUrl}}/api/v1/trabajadores",
@@ -63,6 +68,11 @@
               {
                 "key": "Content-Type",
                 "value": "application/json"
+              },
+              {
+                "key": "x-api-key",
+                "value": "{{apiKey}}",
+                "description": "Solo se usa con el API Gateway de AWS; en local se ignora"
               }
             ],
             "url": "{{baseUrl}}/api/v1/trabajadores",
@@ -97,6 +107,11 @@
               {
                 "key": "Content-Type",
                 "value": "application/json"
+              },
+              {
+                "key": "x-api-key",
+                "value": "{{apiKey}}",
+                "description": "Solo se usa con el API Gateway de AWS; en local se ignora"
               }
             ],
             "url": "{{baseUrl}}/api/v1/trabajadores",
@@ -131,6 +146,11 @@
               {
                 "key": "Content-Type",
                 "value": "application/json"
+              },
+              {
+                "key": "x-api-key",
+                "value": "{{apiKey}}",
+                "description": "Solo se usa con el API Gateway de AWS; en local se ignora"
               }
             ],
             "url": "{{baseUrl}}/api/v1/trabajadores",
@@ -160,7 +180,13 @@
           ],
           "request": {
             "method": "GET",
-            "header": [],
+            "header": [
+              {
+                "key": "x-api-key",
+                "value": "{{apiKey}}",
+                "description": "Solo se usa con el API Gateway de AWS; en local se ignora"
+              }
+            ],
             "url": "{{baseUrl}}/api/v1/trabajadores"
           }
         },
@@ -179,7 +205,13 @@
           ],
           "request": {
             "method": "GET",
-            "header": [],
+            "header": [
+              {
+                "key": "x-api-key",
+                "value": "{{apiKey}}",
+                "description": "Solo se usa con el API Gateway de AWS; en local se ignora"
+              }
+            ],
             "url": "{{baseUrl}}/api/v1/trabajadores/{{trabajadorId}}"
           }
         },
@@ -202,6 +234,11 @@
               {
                 "key": "Content-Type",
                 "value": "application/json"
+              },
+              {
+                "key": "x-api-key",
+                "value": "{{apiKey}}",
+                "description": "Solo se usa con el API Gateway de AWS; en local se ignora"
               }
             ],
             "url": "{{baseUrl}}/api/v1/trabajadores/{{trabajadorId}}",
@@ -232,7 +269,13 @@
           ],
           "request": {
             "method": "PATCH",
-            "header": [],
+            "header": [
+              {
+                "key": "x-api-key",
+                "value": "{{apiKey}}",
+                "description": "Solo se usa con el API Gateway de AWS; en local se ignora"
+              }
+            ],
             "url": "{{baseUrl}}/api/v1/trabajadores/{{trabajadorId}}/activo"
           }
         },
@@ -252,7 +295,13 @@
           ],
           "request": {
             "method": "GET",
-            "header": [],
+            "header": [
+              {
+                "key": "x-api-key",
+                "value": "{{apiKey}}",
+                "description": "Solo se usa con el API Gateway de AWS; en local se ignora"
+              }
+            ],
             "url": "{{baseUrl}}/api/v1/trabajadores/999999"
           }
         },
@@ -271,7 +320,13 @@
           ],
           "request": {
             "method": "DELETE",
-            "header": [],
+            "header": [
+              {
+                "key": "x-api-key",
+                "value": "{{apiKey}}",
+                "description": "Solo se usa con el API Gateway de AWS; en local se ignora"
+              }
+            ],
             "url": "{{baseUrl}}/api/v1/trabajadores/{{administrativoId}}"
           }
         }
@@ -282,6 +337,10 @@
     {
       "key": "baseUrl",
       "value": "http://localhost:8082"
+    },
+    {
+      "key": "apiKey",
+      "value": ""
     },
     {
       "key": "trabajadorId",

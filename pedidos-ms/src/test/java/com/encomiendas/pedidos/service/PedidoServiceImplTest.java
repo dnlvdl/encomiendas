@@ -15,8 +15,10 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.context.ApplicationEventPublisher;
 
 import com.encomiendas.pedidos.dto.PedidoDto;
+import com.encomiendas.pedidos.evento.PedidoEvento;
 import com.encomiendas.pedidos.exception.ConflictoException;
 import com.encomiendas.pedidos.exception.RecursoNoEncontradoException;
 import com.encomiendas.pedidos.exception.SolicitudInvalidaException;
@@ -51,6 +53,8 @@ class PedidoServiceImplTest {
     private DireccionRepository direccionRepository;
     @Mock
     private HistorialEstadoRepository historialRepository;
+    @Mock
+    private ApplicationEventPublisher eventos;
 
     private PedidoServiceImpl service;
 
@@ -62,7 +66,7 @@ class PedidoServiceImplTest {
     @BeforeEach
     void preparar() {
         service = new PedidoServiceImpl(pedidoRepository, personaRepository, sucursalRepository,
-                direccionRepository, historialRepository);
+                direccionRepository, historialRepository, eventos);
         remitente = new Persona("12345678", "5", "Ana", null, "Pérez", "Soto", "912345678", "ana@test.cl");
         destinatario = new Persona("98765432", "1", "Luis", null, "Gómez", "Rojas", "987654321", "luis@test.cl");
         Comuna comuna = new Comuna(new Region("Metropolitana"), "Santiago");
@@ -95,6 +99,7 @@ class PedidoServiceImplTest {
         assertThat(respuesta.codigoSeguimiento()).startsWith("ENC-");
         verify(pedidoRepository).save(any(Pedido.class));
         verify(historialRepository).save(any(HistorialEstado.class));
+        verify(eventos).publishEvent(any(PedidoEvento.class));
     }
 
     @Test
@@ -121,6 +126,7 @@ class PedidoServiceImplTest {
                 new PedidoDto.CambioEstado(Pedido.Estado.PAGADO, "Pago recibido"));
 
         assertThat(respuesta.estado()).isEqualTo(Pedido.Estado.PAGADO);
+        verify(eventos).publishEvent(any(PedidoEvento.class));
     }
 
     @Test
@@ -130,6 +136,7 @@ class PedidoServiceImplTest {
         assertThatThrownBy(() -> service.cambiarEstado(1L,
                 new PedidoDto.CambioEstado(Pedido.Estado.ENTREGADO, null)))
                 .isInstanceOf(ConflictoException.class);
+        verify(eventos, never()).publishEvent(any(Object.class));
     }
 
     @Test

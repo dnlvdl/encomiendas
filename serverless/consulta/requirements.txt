@@ -1,0 +1,1 @@
+# Sin dependencias externas: boto3 viene incluido en el runtime de Lambda.

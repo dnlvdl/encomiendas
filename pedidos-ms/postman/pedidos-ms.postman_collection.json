@@ -2,7 +2,7 @@
   "info": {
     "_postman_id": "a11cdb8c-c0f8-52d5-a050-dab9817cfe97",
     "name": "pedidos-ms",
-    "description": "Pruebas de pedidos-ms. Ejecutar en orden con el Collection Runner. baseUrl apunta al servicio directo (puerto 8080); para probar vía API Gateway, cambie baseUrl por la URL del gateway.",
+    "description": "Pruebas de pedidos-ms. Ejecutar en orden con el Collection Runner. baseUrl apunta al servicio directo (puerto 8080). Para probar a través del gateway de Swarm o del API Gateway de AWS, seleccione el entorno correspondiente de la carpeta postman/.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "item": [
@@ -29,6 +29,11 @@
               {
                 "key": "Content-Type",
                 "value": "application/json"
+              },
+              {
+                "key": "x-api-key",
+                "value": "{{apiKey}}",
+                "description": "Solo se usa con el API Gateway de AWS; en local se ignora"
               }
             ],
             "url": "{{baseUrl}}/api/v1/personas",
@@ -63,6 +68,11 @@
               {
                 "key": "Content-Type",
                 "value": "application/json"
+              },
+              {
+                "key": "x-api-key",
+                "value": "{{apiKey}}",
+                "description": "Solo se usa con el API Gateway de AWS; en local se ignora"
               }
             ],
             "url": "{{baseUrl}}/api/v1/personas",
@@ -97,6 +107,11 @@
               {
                 "key": "Content-Type",
                 "value": "application/json"
+              },
+              {
+                "key": "x-api-key",
+                "value": "{{apiKey}}",
+                "description": "Solo se usa con el API Gateway de AWS; en local se ignora"
               }
             ],
             "url": "{{baseUrl}}/api/v1/personas",
@@ -131,6 +146,11 @@
               {
                 "key": "Content-Type",
                 "value": "application/json"
+              },
+              {
+                "key": "x-api-key",
+                "value": "{{apiKey}}",
+                "description": "Solo se usa con el API Gateway de AWS; en local se ignora"
               }
             ],
             "url": "{{baseUrl}}/api/v1/personas",
@@ -160,7 +180,13 @@
           ],
           "request": {
             "method": "GET",
-            "header": [],
+            "header": [
+              {
+                "key": "x-api-key",
+                "value": "{{apiKey}}",
+                "description": "Solo se usa con el API Gateway de AWS; en local se ignora"
+              }
+            ],
             "url": "{{baseUrl}}/api/v1/personas"
           }
         },
@@ -179,7 +205,13 @@
           ],
           "request": {
             "method": "GET",
-            "header": [],
+            "header": [
+              {
+                "key": "x-api-key",
+                "value": "{{apiKey}}",
+                "description": "Solo se usa con el API Gateway de AWS; en local se ignora"
+              }
+            ],
             "url": "{{baseUrl}}/api/v1/personas/{{remitenteId}}"
           }
         },
@@ -202,6 +234,11 @@
               {
                 "key": "Content-Type",
                 "value": "application/json"
+              },
+              {
+                "key": "x-api-key",
+                "value": "{{apiKey}}",
+                "description": "Solo se usa con el API Gateway de AWS; en local se ignora"
               }
             ],
             "url": "{{baseUrl}}/api/v1/personas/{{remitenteId}}",
@@ -232,7 +269,13 @@
           ],
           "request": {
             "method": "GET",
-            "header": [],
+            "header": [
+              {
+                "key": "x-api-key",
+                "value": "{{apiKey}}",
+                "description": "Solo se usa con el API Gateway de AWS; en local se ignora"
+              }
+            ],
             "url": "{{baseUrl}}/api/v1/personas/999999"
           }
         }
@@ -262,6 +305,11 @@
               {
                 "key": "Content-Type",
                 "value": "application/json"
+              },
+              {
+                "key": "x-api-key",
+                "value": "{{apiKey}}",
+                "description": "Solo se usa con el API Gateway de AWS; en local se ignora"
               }
             ],
             "url": "{{baseUrl}}/api/v1/pedidos",
@@ -296,6 +344,11 @@
               {
                 "key": "Content-Type",
                 "value": "application/json"
+              },
+              {
+                "key": "x-api-key",
+                "value": "{{apiKey}}",
+                "description": "Solo se usa con el API Gateway de AWS; en local se ignora"
               }
             ],
             "url": "{{baseUrl}}/api/v1/pedidos",
@@ -330,6 +383,11 @@
               {
                 "key": "Content-Type",
                 "value": "application/json"
+              },
+              {
+                "key": "x-api-key",
+                "value": "{{apiKey}}",
+                "description": "Solo se usa con el API Gateway de AWS; en local se ignora"
               }
             ],
             "url": "{{baseUrl}}/api/v1/pedidos",
@@ -359,7 +417,13 @@
           ],
           "request": {
             "method": "GET",
-            "header": [],
+            "header": [
+              {
+                "key": "x-api-key",
+                "value": "{{apiKey}}",
+                "description": "Solo se usa con el API Gateway de AWS; en local se ignora"
+              }
+            ],
             "url": "{{baseUrl}}/api/v1/pedidos"
           }
         },
@@ -378,7 +442,13 @@
           ],
           "request": {
             "method": "GET",
-            "header": [],
+            "header": [
+              {
+                "key": "x-api-key",
+                "value": "{{apiKey}}",
+                "description": "Solo se usa con el API Gateway de AWS; en local se ignora"
+              }
+            ],
             "url": "{{baseUrl}}/api/v1/pedidos?estado=PENDIENTE_PAGO"
           }
         },
@@ -398,7 +468,13 @@
           ],
           "request": {
             "method": "GET",
-            "header": [],
+            "header": [
+              {
+                "key": "x-api-key",
+                "value": "{{apiKey}}",
+                "description": "Solo se usa con el API Gateway de AWS; en local se ignora"
+              }
+            ],
             "url": "{{baseUrl}}/api/v1/pedidos?estado=XYZ"
           }
         },
@@ -417,7 +493,13 @@
           ],
           "request": {
             "method": "GET",
-            "header": [],
+            "header": [
+              {
+                "key": "x-api-key",
+                "value": "{{apiKey}}",
+                "description": "Solo se usa con el API Gateway de AWS; en local se ignora"
+              }
+            ],
             "url": "{{baseUrl}}/api/v1/pedidos/{{pedidoId}}"
           }
         },
@@ -436,7 +518,13 @@
           ],
           "request": {
             "method": "GET",
-            "header": [],
+            "header": [
+              {
+                "key": "x-api-key",
+                "value": "{{apiKey}}",
+                "description": "Solo se usa con el API Gateway de AWS; en local se ignora"
+              }
+            ],
             "url": "{{baseUrl}}/api/v1/pedidos/seguimiento/{{codigoSeguimiento}}"
           }
         },
@@ -456,7 +544,13 @@
           ],
           "request": {
             "method": "GET",
-            "header": [],
+            "header": [
+              {
+                "key": "x-api-key",
+                "value": "{{apiKey}}",
+                "description": "Solo se usa con el API Gateway de AWS; en local se ignora"
+              }
+            ],
             "url": "{{baseUrl}}/api/v1/pedidos/seguimiento/NOEXISTE"
           }
         },
@@ -479,6 +573,11 @@
               {
                 "key": "Content-Type",
                 "value": "application/json"
+              },
+              {
+                "key": "x-api-key",
+                "value": "{{apiKey}}",
+                "description": "Solo se usa con el API Gateway de AWS; en local se ignora"
               }
             ],
             "url": "{{baseUrl}}/api/v1/pedidos/{{pedidoId}}",
@@ -512,6 +611,11 @@
               {
                 "key": "Content-Type",
                 "value": "application/json"
+              },
+              {
+                "key": "x-api-key",
+                "value": "{{apiKey}}",
+                "description": "Solo se usa con el API Gateway de AWS; en local se ignora"
               }
             ],
             "url": "{{baseUrl}}/api/v1/pedidos/{{pedidoId}}/estado",
@@ -546,6 +650,11 @@
               {
                 "key": "Content-Type",
                 "value": "application/json"
+              },
+              {
+                "key": "x-api-key",
+                "value": "{{apiKey}}",
+                "description": "Solo se usa con el API Gateway de AWS; en local se ignora"
               }
             ],
             "url": "{{baseUrl}}/api/v1/pedidos/{{pedidoId}}/estado",
@@ -580,6 +689,11 @@
               {
                 "key": "Content-Type",
                 "value": "application/json"
+              },
+              {
+                "key": "x-api-key",
+                "value": "{{apiKey}}",
+                "description": "Solo se usa con el API Gateway de AWS; en local se ignora"
               }
             ],
             "url": "{{baseUrl}}/api/v1/pedidos/{{pedidoId}}",
@@ -614,6 +728,11 @@
               {
                 "key": "Content-Type",
                 "value": "application/json"
+              },
+              {
+                "key": "x-api-key",
+                "value": "{{apiKey}}",
+                "description": "Solo se usa con el API Gateway de AWS; en local se ignora"
               }
             ],
             "url": "{{baseUrl}}/api/v1/pedidos/{{pedidoId}}/calificacion",
@@ -644,7 +763,13 @@
           ],
           "request": {
             "method": "GET",
-            "header": [],
+            "header": [
+              {
+                "key": "x-api-key",
+                "value": "{{apiKey}}",
+                "description": "Solo se usa con el API Gateway de AWS; en local se ignora"
+              }
+            ],
             "url": "{{baseUrl}}/api/v1/pedidos/{{pedidoId}}/historial"
           }
         },
@@ -664,7 +789,13 @@
           ],
           "request": {
             "method": "DELETE",
-            "header": [],
+            "header": [
+              {
+                "key": "x-api-key",
+                "value": "{{apiKey}}",
+                "description": "Solo se usa con el API Gateway de AWS; en local se ignora"
+              }
+            ],
             "url": "{{baseUrl}}/api/v1/pedidos/{{pedidoId}}"
           }
         },
@@ -688,6 +819,11 @@
               {
                 "key": "Content-Type",
                 "value": "application/json"
+              },
+              {
+                "key": "x-api-key",
+                "value": "{{apiKey}}",
+                "description": "Solo se usa con el API Gateway de AWS; en local se ignora"
               }
             ],
             "url": "{{baseUrl}}/api/v1/pedidos",
@@ -717,7 +853,13 @@
           ],
           "request": {
             "method": "DELETE",
-            "header": [],
+            "header": [
+              {
+                "key": "x-api-key",
+                "value": "{{apiKey}}",
+                "description": "Solo se usa con el API Gateway de AWS; en local se ignora"
+              }
+            ],
             "url": "{{baseUrl}}/api/v1/pedidos/{{pedidoEliminarId}}"
           }
         },
@@ -737,7 +879,13 @@
           ],
           "request": {
             "method": "DELETE",
-            "header": [],
+            "header": [
+              {
+                "key": "x-api-key",
+                "value": "{{apiKey}}",
+                "description": "Solo se usa con el API Gateway de AWS; en local se ignora"
+              }
+            ],
             "url": "{{baseUrl}}/api/v1/personas/{{remitenteId}}"
           }
         }
@@ -748,6 +896,10 @@
     {
       "key": "baseUrl",
       "value": "http://localhost:8080"
+    },
+    {
+      "key": "apiKey",
+      "value": ""
     },
     {
       "key": "remitenteId",
