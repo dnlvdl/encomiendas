@@ -1,5 +1,7 @@
 # ENCOMIENDAS
 
+[![CI/CD encomiendas](https://github.com/dnlvdl/encomiendas/actions/workflows/ci-cd.yml/badge.svg)](https://github.com/dnlvdl/encomiendas/actions/workflows/ci-cd.yml)
+
 Sistema de gestión de encomiendas desarrollado como microservicios con Spring Boot, conectados a SQL Server.
 
 Repositorio: https://github.com/dnlvdl/encomiendas
@@ -305,6 +307,17 @@ Para que los nodos workers puedan descargar las imágenes, estas deben estar en 
 powershell -ExecutionPolicy Bypass -File .\swarm\detener-swarm.ps1          # quita el stack
 powershell -ExecutionPolicy Bypass -File .\swarm\detener-swarm.ps1 -Todo    # además borra datos, secret y sale del Swarm
 ```
+
+## Pipeline CI/CD (GitHub Actions)
+
+El archivo `.github/workflows/ci-cd.yml` se ejecuta automáticamente en cada push a `main`, `develop` o `feature/*`, en cada pull request hacia `main` o `develop`, y a mano desde la pestaña **Actions** (*Run workflow*).
+
+| Etapa | Job | Qué hace |
+|---|---|---|
+| 1. Pruebas | `pruebas` (4 en paralelo) | Instala JDK 25, ejecuta `mvn verify` (compila, corre las pruebas unitarias y genera el `.jar`), publica un resumen de pruebas y guarda reportes y `.jar` como artefactos |
+| 2. Imágenes | `imagenes` (5 en paralelo) | Construye la imagen Docker de cada microservicio y de `db-init` con caché de capas. Solo corre si todas las pruebas pasaron |
+
+Trazabilidad: cada ejecución queda asociada al commit que la disparó; las imágenes se etiquetan con el SHA del commit; el resumen de cada ejecución muestra las pruebas por clase; y un push nuevo a la misma rama cancela la ejecución anterior.
 
 ## 5. Probar los endpoints
 

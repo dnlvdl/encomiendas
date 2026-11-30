@@ -6,3 +6,7 @@
 
 # Material de la asignatura (no es parte del código)
 EP3_JVY0101_Estudiante.pdf
+
+# Claves de AWS: nunca deben quedar en el repositorio
+*accessKeys*.csv
+*credentials*.csv
