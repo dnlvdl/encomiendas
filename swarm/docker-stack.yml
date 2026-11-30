@@ -99,6 +99,9 @@ services:
     environment:
       <<: *entorno-comun
       DB_URL: jdbc:sqlserver://sqlserver:1433;databaseName=PedidosDB;encrypt=true;trustServerCertificate=true
+      # Cola de eventos (productor). Vacío en local: los eventos solo quedan en el log.
+      SQS_URL: ${SQS_URL:-}
+      AWS_REGION: ${AWS_REGION:-us-east-1}
 
   logistica-ms:
     <<: *microservicio
@@ -133,6 +136,12 @@ services:
     configs:
       - source: nginx_conf
         target: /etc/nginx/nginx.conf
+      - source: nginx_seguridad
+        target: /etc/nginx/templates/seguridad.conf.template
+    environment:
+      # Valor que debe traer la cabecera X-Gateway-Secret (lo agrega el API Gateway de AWS).
+      # Vacío en local: no se exige la cabecera.
+      GATEWAY_SECRET: ${GATEWAY_SECRET:-}
     ports:
       - target: 8000
         published: ${GATEWAY_PORT:-80}
@@ -168,7 +177,10 @@ secrets:
     external: true                 # se crea antes del despliegue (iniciar-swarm.ps1 / pipeline)
 
 configs:
+  # Los configs de Swarm no se pueden modificar: si cambia un archivo de nginx, subir NGINX_CONF_VERSION.
   nginx_conf:
-    # Los configs de Swarm no se pueden modificar: si cambia nginx.conf, subir NGINX_CONF_VERSION.
-    name: encomiendas_nginx_${NGINX_CONF_VERSION:-v1}
+    name: encomiendas_nginx_${NGINX_CONF_VERSION:-v2}
     file: ./nginx/nginx.conf
+  nginx_seguridad:
+    name: encomiendas_nginx_seguridad_${NGINX_CONF_VERSION:-v2}
+    file: ./nginx/seguridad.conf.template

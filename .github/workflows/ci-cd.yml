@@ -1,9 +1,10 @@
 # Pipeline CI/CD del sistema ENCOMIENDAS.
 #
-#  Etapa 1 · pruebas         compila, prueba y empaqueta los 4 microservicios (en paralelo)          todas las ramas
-#  Etapa 2 · infraestructura provisiona/actualiza AWS con CloudFormation (SAM) y los parámetros SSM  solo main
+#  Etapa 1 · pruebas         compila, prueba y empaqueta los 4 microservicios + pruebas de las Lambdas  todas las ramas
+#  Etapa 2 · infraestructura provisiona/actualiza AWS con CloudFormation (SAM): EC2, ECR, S3, SQS,
+#                            Lambda, DynamoDB y API Gateway                                           solo main
 #  Etapa 3 · imagenes        construye las 5 imágenes; en main además las publica en Amazon ECR       todas las ramas
-#  Etapa 4 · despliegue      despliega el stack en Docker Swarm (EC2) vía SSM y lo prueba            solo main
+#  Etapa 4 · despliegue      despliega el stack en Docker Swarm (EC2) vía SSM y lo prueba de punta a punta  solo main
 #
 # Se ejecuta en cada push a main, develop o feature/*, en cada pull request hacia main/develop
 # y a mano desde la pestaña Actions (Run workflow).
@@ -96,10 +97,35 @@ jobs:
           path: ${{ matrix.servicio }}/target/*.jar
           retention-days: 7
 
+  pruebas-serverless:
+    name: Test · funciones Lambda
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Obtener el código
+        uses: actions/checkout@v5
+
+      - name: Instalar Python 3.12 (mismo runtime que Lambda)
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Ejecutar pruebas de las funciones
+        run: |
+          pip install --quiet pytest boto3
+          python -m pytest serverless/pruebas -v --junitxml=reporte-lambda.xml
+          echo "### Funciones Lambda" >> "$GITHUB_STEP_SUMMARY"
+          python - >> "$GITHUB_STEP_SUMMARY" <<'PY'
+          import xml.etree.ElementTree as ET
+          raiz = ET.parse("reporte-lambda.xml").getroot()
+          s = raiz if raiz.tag == "testsuite" else raiz.find("testsuite")
+          print(f"{s.get('tests')} pruebas, {s.get('failures')} fallas, {s.get('errors')} errores")
+          PY
+
   # ================================================================ Etapa 2
   infraestructura:
     name: Infraestructura AWS (CloudFormation)
-    needs: pruebas
+    needs: [pruebas, pruebas-serverless]
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -108,6 +134,8 @@ jobs:
       manager: ${{ steps.salidas.outputs.manager }}
       ip: ${{ steps.salidas.outputs.ip }}
       bucket: ${{ steps.salidas.outputs.bucket }}
+      api_url: ${{ steps.salidas.outputs.api_url }}
+      clave_id: ${{ steps.salidas.outputs.clave_id }}
     steps:
       - name: Obtener el código
         uses: actions/checkout@v5
@@ -137,7 +165,19 @@ jobs:
       - name: Construir plantilla (sam build)
         run: sam build --template-file infra/template.yaml
 
+      - name: Limpiar un stack que haya quedado fallido
+        run: |
+          estado=$(aws cloudformation describe-stacks --stack-name "$STACK" --query "Stacks[0].StackStatus" --output text 2> /dev/null || echo NO_EXISTE)
+          echo "Estado actual del stack: $estado"
+          if [ "$estado" = "ROLLBACK_COMPLETE" ] || [ "$estado" = "ROLLBACK_FAILED" ]; then
+            echo "El stack quedó fallido en un intento anterior: se elimina para volver a crearlo."
+            aws cloudformation delete-stack --stack-name "$STACK"
+            aws cloudformation wait stack-delete-complete --stack-name "$STACK"
+          fi
+
       - name: Desplegar infraestructura (sam deploy)
+        env:
+          GATEWAY_SECRET: ${{ secrets.GATEWAY_SECRET }}
         run: |
           sam deploy \
             --stack-name "$STACK" \
@@ -146,7 +186,14 @@ jobs:
             --capabilities CAPABILITY_IAM CAPABILITY_AUTO_EXPAND \
             --no-confirm-changeset \
             --no-fail-on-empty-changeset \
+            --parameter-overrides "GatewaySecret=$GATEWAY_SECRET" \
             --tags Proyecto=encomiendas Commit=${{ github.sha }}
+
+      - name: Publicar la versión actual del API Gateway
+        run: |
+          api=$(aws cloudformation describe-stacks --stack-name "$STACK" --query "Stacks[0].Outputs[?OutputKey=='ApiId'].OutputValue" --output text)
+          aws apigateway create-deployment --rest-api-id "$api" --stage-name prod \
+            --description "Commit ${{ github.sha }}" --query id --output text
 
       - name: Leer salidas del stack
         id: salidas
@@ -157,6 +204,8 @@ jobs:
           echo "manager=$(valor ManagerInstanceId)"  >> "$GITHUB_OUTPUT"
           echo "ip=$(valor ManagerIpPublica)"        >> "$GITHUB_OUTPUT"
           echo "bucket=$(valor BucketArtefactos)"    >> "$GITHUB_OUTPUT"
+          echo "api_url=$(valor ApiUrl)"             >> "$GITHUB_OUTPUT"
+          echo "clave_id=$(valor ClaveApiId)"        >> "$GITHUB_OUTPUT"
           {
             echo "### Infraestructura"
             echo "| Recurso | Valor |"
@@ -234,12 +283,15 @@ jobs:
     timeout-minutes: 40
     environment:
       name: produccion
-      url: http://${{ needs.infraestructura.outputs.ip }}/api/v1/roles
+      url: ${{ needs.infraestructura.outputs.api_url }}/api/v1/roles
     env:
       MANAGER: ${{ needs.infraestructura.outputs.manager }}
       IP: ${{ needs.infraestructura.outputs.ip }}
       BUCKET: ${{ needs.infraestructura.outputs.bucket }}
       REGISTRO: ${{ needs.infraestructura.outputs.registro }}
+      API_URL: ${{ needs.infraestructura.outputs.api_url }}
+      CLAVE_ID: ${{ needs.infraestructura.outputs.clave_id }}
+      GATEWAY_SECRET: ${{ secrets.GATEWAY_SECRET }}
     steps:
       - name: Obtener el código
         uses: actions/checkout@v5
@@ -299,22 +351,65 @@ jobs:
           echo "Estado final: $estado"
           [ "$estado" = "Success" ]
 
-      - name: Prueba de humo (el sistema responde a través del gateway)
+      - name: Prueba de humo (el clúster responde)
         run: |
           for intento in $(seq 1 60); do
-            if curl -sf "http://$IP/api/v1/roles" -o roles.json; then
-              echo "El gateway responde:"; cat roles.json; echo
-              curl -sf "http://$IP/api/v1/personas" > /dev/null && echo "pedidos-ms OK"
-              curl -sf "http://$IP/api/v1/vehiculos" > /dev/null && echo "logistica-ms OK"
-              curl -sf "http://$IP/api/v1/trabajadores" > /dev/null && echo "trabajadores-ms OK"
-              {
-                echo "### Despliegue"
-                echo "Versión \`${{ github.sha }}\` desplegada en el clúster."
-                echo ""
-                echo "Gateway del clúster: http://$IP"
-              } >> "$GITHUB_STEP_SUMMARY"
+            if curl -sf -H "X-Gateway-Secret: $GATEWAY_SECRET" "http://$IP/api/v1/roles" -o roles.json; then
+              echo "El gateway del clúster responde:"; cat roles.json; echo
+              for ruta in personas vehiculos trabajadores; do
+                curl -sf -o /dev/null -H "X-Gateway-Secret: $GATEWAY_SECRET" "http://$IP/api/v1/$ruta" && echo "/api/v1/$ruta OK"
+              done
+              codigo=$(curl -s -o /dev/null -w "%{http_code}" "http://$IP/api/v1/roles")
+              echo "Acceso directo sin la cabecera del API Gateway: HTTP $codigo (se espera 403)"
+              [ "$codigo" = "403" ]
               exit 0
             fi
             echo "Esperando a que los servicios queden listos ($intento/60)..."; sleep 10
           done
           echo "El sistema no respondió en 10 minutos" >&2; exit 1
+
+      - name: Prueba de extremo a extremo (API Gateway → clúster → SQS → Lambda → DynamoDB)
+        run: |
+          clave=$(aws apigateway get-api-key --api-key "$CLAVE_ID" --include-value --query value --output text)
+          echo "::add-mask::$clave"
+          h=(-H "x-api-key: $clave" -H "Content-Type: application/json")
+
+          sin_clave=$(curl -s -o /dev/null -w "%{http_code}" "$API_URL/api/v1/roles")
+          echo "1. Sin API key: HTTP $sin_clave (se espera 403)"; [ "$sin_clave" = "403" ]
+
+          for intento in $(seq 1 30); do
+            curl -sf "${h[@]}" "$API_URL/api/v1/roles" > /dev/null && break; sleep 5
+          done
+          echo "2. Con API key: el API Gateway llega al clúster"
+
+          pedido=$(curl -sf "${h[@]}" -X POST "$API_URL/api/v1/pedidos" -d '{
+            "remitenteId":1,"destinatarioId":2,"sucursalId":1,"destinoDireccionId":2,
+            "tamano":"PEQUENO","pesoKg":1.5,"esFragil":false,"esRigido":false,"esDelicado":false,
+            "declaracionAceptada":true}')
+          id=$(echo "$pedido" | jq -r .id); codigo=$(echo "$pedido" | jq -r .codigoSeguimiento)
+          echo "3. Pedido creado: id=$id código=$codigo"
+
+          curl -sf "${h[@]}" -X PATCH "$API_URL/api/v1/pedidos/$id/estado" -d '{"estado":"PAGADO","observacion":"Prueba del pipeline"}' > /dev/null
+          echo "4. Pedido $codigo pasado a PAGADO"
+
+          for intento in $(seq 1 24); do
+            sleep 5
+            respuesta=$(curl -s "${h[@]}" "$API_URL/notificaciones/$codigo")
+            total=$(echo "$respuesta" | jq -r '.total // 0' 2> /dev/null || echo 0)
+            if [ "$total" -ge 2 ]; then
+              echo "5. La Lambda procesó los eventos de la cola. Notificaciones de $codigo:"
+              echo "$respuesta" | jq .
+              {
+                echo "### Despliegue"
+                echo "Versión \`${{ github.sha }}\` desplegada y probada de punta a punta."
+                echo ""
+                echo "| | |"
+                echo "|---|---|"
+                echo "| API Gateway | $API_URL |"
+                echo "| Pedido de prueba | \`$codigo\` |"
+                echo "| Notificaciones generadas por la Lambda | $total |"
+              } >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+          done
+          echo "No llegaron las notificaciones de $codigo: $respuesta" >&2; exit 1
