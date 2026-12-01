@@ -541,5 +541,3 @@ Cada microservicio tiene pruebas unitarias de su capa de servicio (JUnit 5 + Moc
 cd pedidos-ms
 .\mvnw.cmd test
 ```
-
-<!-- Version presentada en el video EP3 -->
